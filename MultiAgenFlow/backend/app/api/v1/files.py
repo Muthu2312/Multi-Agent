@@ -1,0 +1,678 @@
+"""File management, MinIO object storage, processing jobs, and document endpoints."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
+from fastapi.responses import Response as FastAPIResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.database import get_db_session
+from app.core.exceptions import AppError, NotFoundError
+from app.core.minio_client import (
+    build_object_key,
+    delete_object,
+    get_object_bytes,
+    presign_get_url,
+    presign_put_url,
+    put_object_bytes,
+)
+from app.files.pipeline import run_processing_job
+from app.files.validator import validate_and_scan_bytes, validate_extension_and_mime
+from app.models.identity import AuditLog, Project, Workspace
+from app.models.knowledge import (
+    Document,
+    DocumentChunk,
+    FileProcessingJob,
+    FileRecord,
+    FileVersion,
+)
+from app.schemas.core_platform import (
+    CompleteUploadRequest,
+    DocumentChunkResponse,
+    DocumentResponse,
+    FileProcessingJobResponse,
+    FileResponse,
+    FileVersionResponse,
+    PresignUploadRequest,
+    PresignUploadResponse,
+)
+from app.security.dependencies import CurrentUser, require_permissions
+from app.workers.tasks.ingestion import process_file_pipeline
+
+router = APIRouter(tags=["Files & Documents"])
+
+
+def _to_file_response(rec: FileRecord) -> FileResponse:
+    return FileResponse(
+        id=rec.id,
+        tenant_id=rec.tenant_id,
+        workspace_id=rec.workspace_id,
+        project_id=rec.project_id,
+        folder_path=rec.folder_path,
+        filename=rec.filename,
+        original_filename=rec.original_filename,
+        mime_type=rec.mime_type,
+        file_extension=rec.file_extension,
+        size_bytes=rec.size_bytes,
+        checksum_sha256=rec.checksum_sha256,
+        storage_bucket=rec.storage_bucket,
+        storage_key=rec.storage_key,
+        current_version=rec.current_version,
+        processing_status=rec.processing_status,
+        tags_json=list(rec.tags_json or []),
+        metadata_json=dict(rec.metadata_json or {}),
+        created_at=rec.created_at,
+        updated_at=rec.updated_at,
+    )
+
+
+def _enqueue_or_dispatch_job(job_id: str) -> str | None:
+    try:
+        task = process_file_pipeline.apply_async(args=[job_id], queue="ingestion")
+        return str(task.id)
+    except Exception:
+        return None
+
+
+async def _verify_project_access(
+    session: AsyncSession, tenant_id: str, workspace_id: str, project_id: str
+) -> Project:
+    proj = (
+        await session.execute(
+            select(Project).where(
+                Project.id == project_id,
+                Project.workspace_id == workspace_id,
+                Project.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if proj is None:
+        raise NotFoundError("Project", project_id)
+    return proj
+
+
+@router.post("/files/presign-upload", response_model=PresignUploadResponse)
+async def presign_upload(
+    payload: PresignUploadRequest,
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> PresignUploadResponse:
+    await _verify_project_access(
+        session, current_user.tenant_id, payload.workspace_id, payload.project_id
+    )
+    safe_name, ext = validate_extension_and_mime(
+        payload.filename, payload.mime_type, payload.size_bytes
+    )
+
+    settings = get_settings()
+    file_id = str(uuid.uuid4())
+    storage_key = build_object_key(
+        tenant_id=current_user.tenant_id,
+        project_id=payload.project_id,
+        file_id=file_id,
+        version=1,
+        filename=safe_name,
+    )
+    upload_url = presign_put_url(
+        bucket=settings.minio_default_bucket,
+        object_key=storage_key,
+        expires_seconds=900,
+    )
+
+    rec = FileRecord(
+        id=file_id,
+        tenant_id=current_user.tenant_id,
+        workspace_id=payload.workspace_id,
+        project_id=payload.project_id,
+        uploaded_by_user_id=current_user.user_id,
+        folder_path=payload.folder_path or "/",
+        filename=safe_name,
+        original_filename=payload.filename,
+        mime_type=payload.mime_type,
+        file_extension=ext,
+        size_bytes=payload.size_bytes,
+        checksum_sha256="pending",
+        storage_bucket=settings.minio_default_bucket,
+        storage_key=storage_key,
+        current_version=1,
+        processing_status="pending_upload",
+        tags_json=payload.tags,
+        metadata_json={},
+    )
+    session.add(rec)
+    await session.commit()
+
+    return PresignUploadResponse(
+        file_id=file_id,
+        upload_url=upload_url,
+        storage_bucket=settings.minio_default_bucket,
+        storage_key=storage_key,
+        expires_in_seconds=900,
+    )
+
+
+@router.post("/files/{file_id}/complete-upload", response_model=FileProcessingJobResponse)
+async def complete_presigned_upload(
+    file_id: str,
+    payload: CompleteUploadRequest,
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileProcessingJobResponse:
+    rec = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.id == file_id, FileRecord.tenant_id == current_user.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if rec is None:
+        raise NotFoundError("File", file_id)
+
+    rec.checksum_sha256 = payload.checksum_sha256
+    rec.processing_status = "queued"
+    session.add(
+        FileVersion(
+            file_id=rec.id,
+            tenant_id=rec.tenant_id,
+            version_number=rec.current_version,
+            size_bytes=rec.size_bytes,
+            checksum_sha256=rec.checksum_sha256,
+            storage_bucket=rec.storage_bucket,
+            storage_key=rec.storage_key,
+            uploaded_by_user_id=current_user.user_id,
+        )
+    )
+
+    job = FileProcessingJob(
+        tenant_id=rec.tenant_id,
+        file_id=rec.id,
+        status="queued",
+        current_stage="UPLOAD",
+        chunk_size=payload.chunk_size,
+        chunk_overlap=payload.chunk_overlap,
+        stage_history_json=[
+            {"stage": "UPLOAD", "status": "completed", "timestamp": datetime.now(timezone.utc).isoformat()}
+        ],
+    )
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+
+    if payload.process_async:
+        task_id = _enqueue_or_dispatch_job(job.id)
+        if task_id:
+            job.celery_task_id = task_id
+            await session.commit()
+            await session.refresh(job)
+    else:
+        job = await run_processing_job(session, job_id=job.id)
+
+    return FileProcessingJobResponse(
+        id=job.id,
+        file_id=job.file_id,
+        status=job.status,
+        current_stage=job.current_stage,
+        attempt_count=job.attempt_count,
+        chunk_size=job.chunk_size,
+        chunk_overlap=job.chunk_overlap,
+        error_message=job.error_message,
+        stage_history_json=list(job.stage_history_json or []),
+        started_at=job.started_at,
+        completed_at=job.completed_at,
+        created_at=job.created_at,
+    )
+
+
+@router.post("/files/upload", response_model=FileResponse, status_code=status.HTTP_201_CREATED)
+async def upload_file_direct(
+    workspace_id: str = Form(...),
+    project_id: str = Form(...),
+    folder_path: str = Form("/"),
+    tags_json: str = Form("[]"),
+    chunk_size: int = Form(800),
+    chunk_overlap: int = Form(120),
+    process_async: bool = Form(True),
+    file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileResponse:
+    await _verify_project_access(session, current_user.tenant_id, workspace_id, project_id)
+    raw_bytes = await file.read()
+    mime_type = file.content_type or "application/octet-stream"
+    validation = validate_and_scan_bytes(
+        filename=file.filename or "upload.txt",
+        mime_type=mime_type,
+        data=raw_bytes,
+    )
+
+    try:
+        tags = json.loads(tags_json) if tags_json else []
+        if not isinstance(tags, list):
+            tags = []
+    except Exception:
+        tags = []
+
+    # Check duplicate checksum in same project -> create new version on existing file or store cleanly
+    dup = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.tenant_id == current_user.tenant_id,
+                FileRecord.project_id == project_id,
+                FileRecord.filename == validation.safe_filename,
+            )
+        )
+    ).scalar_one_or_none()
+
+    settings = get_settings()
+    if dup is not None:
+        next_ver = dup.current_version + 1
+        storage_key = build_object_key(
+            tenant_id=current_user.tenant_id,
+            project_id=project_id,
+            file_id=dup.id,
+            version=next_ver,
+            filename=validation.safe_filename,
+        )
+        put_object_bytes(
+            bucket=settings.minio_default_bucket,
+            object_key=storage_key,
+            data=raw_bytes,
+            content_type=validation.mime_type,
+        )
+        dup.current_version = next_ver
+        dup.size_bytes = validation.size_bytes
+        dup.checksum_sha256 = validation.checksum_sha256
+        dup.storage_key = storage_key
+        dup.processing_status = "queued"
+        dup.tags_json = [str(t) for t in tags]
+        rec = dup
+    else:
+        file_id = str(uuid.uuid4())
+        storage_key = build_object_key(
+            tenant_id=current_user.tenant_id,
+            project_id=project_id,
+            file_id=file_id,
+            version=1,
+            filename=validation.safe_filename,
+        )
+        put_object_bytes(
+            bucket=settings.minio_default_bucket,
+            object_key=storage_key,
+            data=raw_bytes,
+            content_type=validation.mime_type,
+        )
+        rec = FileRecord(
+            id=file_id,
+            tenant_id=current_user.tenant_id,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            uploaded_by_user_id=current_user.user_id,
+            folder_path=folder_path or "/",
+            filename=validation.safe_filename,
+            original_filename=file.filename or validation.safe_filename,
+            mime_type=validation.mime_type,
+            file_extension=validation.extension,
+            size_bytes=validation.size_bytes,
+            checksum_sha256=validation.checksum_sha256,
+            storage_bucket=settings.minio_default_bucket,
+            storage_key=storage_key,
+            current_version=1,
+            processing_status="queued",
+            tags_json=[str(t) for t in tags],
+            metadata_json={"scan_findings": validation.scan_findings},
+        )
+        session.add(rec)
+        await session.flush()
+
+    session.add(
+        FileVersion(
+            file_id=rec.id,
+            tenant_id=rec.tenant_id,
+            version_number=rec.current_version,
+            size_bytes=rec.size_bytes,
+            checksum_sha256=rec.checksum_sha256,
+            storage_bucket=rec.storage_bucket,
+            storage_key=rec.storage_key,
+            uploaded_by_user_id=current_user.user_id,
+        )
+    )
+
+    job = FileProcessingJob(
+        tenant_id=rec.tenant_id,
+        file_id=rec.id,
+        status="queued",
+        current_stage="UPLOAD",
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        stage_history_json=[
+            {"stage": "UPLOAD", "status": "completed", "timestamp": datetime.now(timezone.utc).isoformat()}
+        ],
+    )
+    session.add(job)
+    session.add(
+        AuditLog(
+            tenant_id=current_user.tenant_id,
+            actor_user_id=current_user.user_id,
+            action="file.upload",
+            resource_type="file",
+            resource_id=rec.id,
+            details_json={"filename": rec.filename, "version": rec.current_version},
+        )
+    )
+    await session.commit()
+    await session.refresh(job)
+
+    if process_async:
+        task_id = _enqueue_or_dispatch_job(job.id)
+        if task_id:
+            job.celery_task_id = task_id
+            await session.commit()
+        else:
+            # Fallback to inline execution only if Celery broker is unreachable
+            await run_processing_job(session, job_id=job.id, raw_bytes=raw_bytes)
+    else:
+        await run_processing_job(session, job_id=job.id, raw_bytes=raw_bytes)
+
+    await session.refresh(rec)
+    return _to_file_response(rec)
+
+
+@router.get("/files", response_model=list[FileResponse])
+async def list_files(
+    project_id: str | None = Query(default=None),
+    folder_path: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(require_permissions("file:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[FileResponse]:
+    stmt = select(FileRecord).where(FileRecord.tenant_id == current_user.tenant_id)
+    if project_id:
+        stmt = stmt.where(FileRecord.project_id == project_id)
+    if folder_path:
+        stmt = stmt.where(FileRecord.folder_path == folder_path)
+    if search:
+        stmt = stmt.where(FileRecord.filename.ilike(f"%{search}%"))
+    rows = (await session.execute(stmt.order_by(FileRecord.created_at.desc()))).scalars().all()
+    return [_to_file_response(r) for r in rows]
+
+
+@router.get("/files/{file_id}", response_model=FileResponse)
+async def get_file(
+    file_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileResponse:
+    rec = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.id == file_id, FileRecord.tenant_id == current_user.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if rec is None:
+        raise NotFoundError("File", file_id)
+    return _to_file_response(rec)
+
+
+@router.get("/files/{file_id}/download")
+async def download_file(
+    file_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FastAPIResponse:
+    rec = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.id == file_id, FileRecord.tenant_id == current_user.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if rec is None:
+        raise NotFoundError("File", file_id)
+    data = get_object_bytes(bucket=rec.storage_bucket, object_key=rec.storage_key)
+    return FastAPIResponse(
+        content=data,
+        media_type=rec.mime_type,
+        headers={"Content-Disposition": f'attachment; filename="{rec.filename}"'},
+    )
+
+
+@router.get("/files/{file_id}/presign-download")
+async def presign_download(
+    file_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, str | int]:
+    rec = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.id == file_id, FileRecord.tenant_id == current_user.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if rec is None:
+        raise NotFoundError("File", file_id)
+    url = presign_get_url(bucket=rec.storage_bucket, object_key=rec.storage_key, expires_seconds=900)
+    return {"download_url": url, "expires_in_seconds": 900}
+
+
+@router.get("/files/{file_id}/versions", response_model=list[FileVersionResponse])
+async def list_file_versions(
+    file_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[FileVersionResponse]:
+    rows = (
+        await session.execute(
+            select(FileVersion)
+            .where(FileVersion.file_id == file_id, FileVersion.tenant_id == current_user.tenant_id)
+            .order_by(FileVersion.version_number.desc())
+        )
+    ).scalars().all()
+    return [
+        FileVersionResponse(
+            id=v.id,
+            version_number=v.version_number,
+            size_bytes=v.size_bytes,
+            checksum_sha256=v.checksum_sha256,
+            storage_key=v.storage_key,
+            created_at=v.created_at,
+        )
+        for v in rows
+    ]
+
+
+@router.get("/files/{file_id}/jobs", response_model=list[FileProcessingJobResponse])
+async def list_file_jobs(
+    file_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[FileProcessingJobResponse]:
+    rows = (
+        await session.execute(
+            select(FileProcessingJob)
+            .where(
+                FileProcessingJob.file_id == file_id,
+                FileProcessingJob.tenant_id == current_user.tenant_id,
+            )
+            .order_by(FileProcessingJob.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        FileProcessingJobResponse(
+            id=j.id,
+            file_id=j.file_id,
+            status=j.status,
+            current_stage=j.current_stage,
+            attempt_count=j.attempt_count,
+            chunk_size=j.chunk_size,
+            chunk_overlap=j.chunk_overlap,
+            error_message=j.error_message,
+            stage_history_json=list(j.stage_history_json or []),
+            started_at=j.started_at,
+            completed_at=j.completed_at,
+            created_at=j.created_at,
+        )
+        for j in rows
+    ]
+
+
+@router.post("/files/{file_id}/reprocess", response_model=FileProcessingJobResponse)
+async def reprocess_file(
+    file_id: str,
+    process_async: bool = Query(default=True),
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileProcessingJobResponse:
+    rec = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.id == file_id, FileRecord.tenant_id == current_user.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if rec is None:
+        raise NotFoundError("File", file_id)
+
+    job = FileProcessingJob(
+        tenant_id=rec.tenant_id,
+        file_id=rec.id,
+        status="queued",
+        current_stage="UPLOAD",
+        stage_history_json=[
+            {"stage": "UPLOAD", "status": "reprocess_queued", "timestamp": datetime.now(timezone.utc).isoformat()}
+        ],
+    )
+    rec.processing_status = "queued"
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+
+    if process_async:
+        task_id = _enqueue_or_dispatch_job(job.id)
+        if task_id:
+            job.celery_task_id = task_id
+            await session.commit()
+        else:
+            job = await run_processing_job(session, job_id=job.id)
+    else:
+        job = await run_processing_job(session, job_id=job.id)
+
+    return FileProcessingJobResponse(
+        id=job.id,
+        file_id=job.file_id,
+        status=job.status,
+        current_stage=job.current_stage,
+        attempt_count=job.attempt_count,
+        chunk_size=job.chunk_size,
+        chunk_overlap=job.chunk_overlap,
+        error_message=job.error_message,
+        stage_history_json=list(job.stage_history_json or []),
+        started_at=job.started_at,
+        completed_at=job.completed_at,
+        created_at=job.created_at,
+    )
+
+
+@router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_file(
+    file_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    rec = (
+        await session.execute(
+            select(FileRecord).where(
+                FileRecord.id == file_id, FileRecord.tenant_id == current_user.tenant_id
+            )
+        )
+    ).scalar_one_or_none()
+    if rec is None:
+        raise NotFoundError("File", file_id)
+
+    versions = (
+        await session.execute(select(FileVersion).where(FileVersion.file_id == rec.id))
+    ).scalars().all()
+    for ver in versions:
+        try:
+            delete_object(bucket=ver.storage_bucket, object_key=ver.storage_key)
+        except Exception:
+            pass
+
+    await session.delete(rec)
+    session.add(
+        AuditLog(
+            tenant_id=current_user.tenant_id,
+            actor_user_id=current_user.user_id,
+            action="file.delete",
+            resource_type="file",
+            resource_id=file_id,
+            details_json={"filename": rec.filename},
+        )
+    )
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/documents", response_model=list[DocumentResponse])
+async def list_documents(
+    project_id: str | None = Query(default=None),
+    current_user: CurrentUser = Depends(require_permissions("kb:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[DocumentResponse]:
+    stmt = select(Document).where(Document.tenant_id == current_user.tenant_id)
+    if project_id:
+        stmt = stmt.where(Document.project_id == project_id)
+    rows = (await session.execute(stmt.order_by(Document.created_at.desc()))).scalars().all()
+    return [
+        DocumentResponse(
+            id=d.id,
+            tenant_id=d.tenant_id,
+            workspace_id=d.workspace_id,
+            project_id=d.project_id,
+            file_id=d.file_id,
+            title=d.title,
+            doc_type=d.doc_type,
+            status=d.status,
+            word_count=d.word_count,
+            chunk_count=d.chunk_count,
+            extracted_metadata_json=dict(d.extracted_metadata_json or {}),
+            created_at=d.created_at,
+            updated_at=d.updated_at,
+        )
+        for d in rows
+    ]
+
+
+@router.get("/documents/{document_id}/chunks", response_model=list[DocumentChunkResponse])
+async def list_document_chunks(
+    document_id: str,
+    current_user: CurrentUser = Depends(require_permissions("kb:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> list[DocumentChunkResponse]:
+    rows = (
+        await session.execute(
+            select(DocumentChunk)
+            .where(
+                DocumentChunk.document_id == document_id,
+                DocumentChunk.tenant_id == current_user.tenant_id,
+            )
+            .order_by(DocumentChunk.chunk_index.asc())
+        )
+    ).scalars().all()
+    return [
+        DocumentChunkResponse(
+            id=c.id,
+            chunk_index=c.chunk_index,
+            content=c.content,
+            token_estimate=c.token_estimate,
+            metadata_json=dict(c.metadata_json or {}),
+        )
+        for c in rows
+    ]

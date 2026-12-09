@@ -1,7 +1,26 @@
 import { useAuthStore } from "@/stores/auth-store";
-import type { ApiErrorPayload, AuthResponse, HealthResponse, UserProfile } from "@/types/platform";
+import type {
+  APIKeyCreated,
+  APIKeyItem,
+  ApiErrorPayload,
+  AuthResponse,
+  DashboardMetrics,
+  DocumentItem,
+  FileProcessingJobItem,
+  FileRecordItem,
+  FileVersionItem,
+  HealthResponse,
+  KnowledgeBaseItem,
+  KnowledgeQueryResponse,
+  Project,
+  RoleSummary,
+  TenantSummary,
+  TenantUser,
+  UserProfile,
+  Workspace,
+} from "@/types/platform";
 
-const API_BASE =
+export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000/api/v1";
 
 export class ApiClientError extends Error {
@@ -62,9 +81,9 @@ async function tryRefreshTokens(): Promise<string | null> {
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { skipAuth?: boolean } = {}
+  options: RequestInit & { skipAuth?: boolean; isFormData?: boolean } = {}
 ): Promise<T> {
-  const { skipAuth, headers, ...rest } = options;
+  const { skipAuth, isFormData, headers, ...rest } = options;
   const authHeader: Record<string, string> = {};
 
   if (!skipAuth) {
@@ -74,10 +93,14 @@ export async function apiRequest<T>(
     }
   }
 
+  const baseHeaders: Record<string, string> = isFormData
+    ? {}
+    : { "Content-Type": "application/json" };
+
   const response = await fetch(`${API_BASE}${path}`, {
     ...rest,
     headers: {
-      "Content-Type": "application/json",
+      ...baseHeaders,
       ...authHeader,
       ...(headers as Record<string, string> | undefined),
     },
@@ -89,7 +112,7 @@ export async function apiRequest<T>(
       const retryResponse = await fetch(`${API_BASE}${path}`, {
         ...rest,
         headers: {
-          "Content-Type": "application/json",
+          ...baseHeaders,
           Authorization: `Bearer ${newAccessToken}`,
           ...(headers as Record<string, string> | undefined),
         },
@@ -140,4 +163,125 @@ export const authApi = {
 
 export const healthApi = {
   ready: () => apiRequest<HealthResponse>("/health/ready", { skipAuth: true }),
+};
+
+export const metricsApi = {
+  dashboard: () => apiRequest<DashboardMetrics>("/metrics/dashboard"),
+};
+
+export const workspacesApi = {
+  currentTenant: () => apiRequest<TenantSummary>("/tenants/current"),
+  listWorkspaces: () => apiRequest<Workspace[]>("/workspaces"),
+  createWorkspace: (payload: { name: string; slug: string; description?: string }) =>
+    apiRequest<Workspace>("/workspaces", { method: "POST", body: JSON.stringify(payload) }),
+  listProjects: (workspaceId?: string) =>
+    apiRequest<Project[]>(
+      workspaceId ? `/projects?workspace_id=${encodeURIComponent(workspaceId)}` : "/projects"
+    ),
+  createProject: (payload: {
+    workspace_id: string;
+    name: string;
+    slug: string;
+    description?: string;
+  }) => apiRequest<Project>("/projects", { method: "POST", body: JSON.stringify(payload) }),
+};
+
+export const usersApi = {
+  listUsers: () => apiRequest<TenantUser[]>("/users"),
+  createUser: (payload: {
+    email: string;
+    full_name: string;
+    password: string;
+    role_name: string;
+  }) => apiRequest<TenantUser>("/users", { method: "POST", body: JSON.stringify(payload) }),
+  assignRole: (userId: string, roleName: string) =>
+    apiRequest<TenantUser>(`/users/${userId}/roles`, {
+      method: "POST",
+      body: JSON.stringify({ role_name: roleName }),
+    }),
+  listRoles: () => apiRequest<RoleSummary[]>("/roles"),
+};
+
+export const apiKeysApi = {
+  list: () => apiRequest<APIKeyItem[]>("/api-keys"),
+  create: (payload: { name: string; scopes: string[]; expires_in_days?: number }) =>
+    apiRequest<APIKeyCreated>("/api-keys", { method: "POST", body: JSON.stringify(payload) }),
+  revoke: (id: string) => apiRequest<void>(`/api-keys/${id}`, { method: "DELETE" }),
+};
+
+export const filesApi = {
+  list: (params?: { project_id?: string; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.search) qs.set("search", params.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiRequest<FileRecordItem[]>(`/files${suffix}`);
+  },
+  upload: (formData: FormData) =>
+    apiRequest<FileRecordItem>("/files/upload", {
+      method: "POST",
+      body: formData,
+      isFormData: true,
+    }),
+  versions: (fileId: string) => apiRequest<FileVersionItem[]>(`/files/${fileId}/versions`),
+  jobs: (fileId: string) => apiRequest<FileProcessingJobItem[]>(`/files/${fileId}/jobs`),
+  reprocess: (fileId: string) =>
+    apiRequest<FileProcessingJobItem>(`/files/${fileId}/reprocess`, { method: "POST" }),
+  delete: (fileId: string) => apiRequest<void>(`/files/${fileId}`, { method: "DELETE" }),
+  presignDownload: (fileId: string) =>
+    apiRequest<{ download_url: string; expires_in_seconds: number }>(
+      `/files/${fileId}/presign-download`
+    ),
+  downloadBlob: async (fileId: string, filename: string) => {
+    const token = useAuthStore.getState().tokens?.access_token;
+    const res = await fetch(`${API_BASE}/files/${fileId}/download`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw await parseError(res);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};
+
+export const documentsApi = {
+  list: (projectId?: string) =>
+    apiRequest<DocumentItem[]>(
+      projectId ? `/documents?project_id=${encodeURIComponent(projectId)}` : "/documents"
+    ),
+};
+
+export const knowledgeBasesApi = {
+  list: (projectId?: string) =>
+    apiRequest<KnowledgeBaseItem[]>(
+      projectId
+        ? `/knowledge-bases?project_id=${encodeURIComponent(projectId)}`
+        : "/knowledge-bases"
+    ),
+  create: (payload: {
+    workspace_id: string;
+    project_id: string;
+    name: string;
+    description: string;
+    top_k: number;
+    similarity_threshold: number;
+    rerank_enabled: boolean;
+  }) => apiRequest<KnowledgeBaseItem>("/knowledge-bases", { method: "POST", body: JSON.stringify(payload) }),
+  attachDocuments: (kbId: string, documentIds: string[]) =>
+    apiRequest<KnowledgeBaseItem>(`/knowledge-bases/${kbId}/documents`, {
+      method: "POST",
+      body: JSON.stringify({ document_ids: documentIds }),
+    }),
+  query: (kbId: string, payload: { query: string; top_k?: number; rerank?: boolean }) =>
+    apiRequest<KnowledgeQueryResponse>(`/knowledge-bases/${kbId}/query`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  delete: (kbId: string) => apiRequest<void>(`/knowledge-bases/${kbId}`, { method: "DELETE" }),
 };

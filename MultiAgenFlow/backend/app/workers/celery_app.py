@@ -1,4 +1,4 @@
-"""Celery distributed worker application configuration and Phase 1 health tasks."""
+"""Celery distributed worker application configuration and task registration."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ celery_app = Celery(
     "multiagentflow",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
+    include=["app.workers.tasks.ingestion"],
 )
 
 celery_app.conf.update(

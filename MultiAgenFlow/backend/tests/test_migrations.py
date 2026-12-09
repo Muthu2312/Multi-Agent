@@ -37,6 +37,14 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch: pytest.Monke
         "workspaces",
         "projects",
         "audit_logs",
+        "files",
+        "file_versions",
+        "file_processing_jobs",
+        "documents",
+        "document_chunks",
+        "embeddings",
+        "knowledge_bases",
+        "knowledge_base_documents",
     }
     assert expected_tables.issubset(tables)
     sync_engine.dispose()

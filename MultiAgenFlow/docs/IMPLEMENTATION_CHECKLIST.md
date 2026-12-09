@@ -1,7 +1,7 @@
 # Persistent Implementation Checklist
 
 Last Updated: 2026-12-10
-Current Phase: Phase 1 — Architecture and Foundation
+Current Phase: Phase 2 — Core Platform (Completed)
 
 ## Architecture & Design Deliverables
 - [x] System architecture diagram (`docs/architecture/SYSTEM_ARCHITECTURE.md`)
@@ -25,11 +25,11 @@ Current Phase: Phase 1 — Architecture and Foundation
 - [x] Phase 1 Backend & Frontend automated tests passing
 
 ## Phase 2: Core Platform
-- [ ] Tenant, Workspace, Project CRUD APIs & UI
-- [ ] Full RBAC management & PostgreSQL RLS policies
-- [ ] File Management Service + MinIO presigned upload/download
-- [ ] Celery Workers + async document processing pipeline (PDF, DOCX, TXT, MD, CSV, XLSX, JSON, XML, HTML, PPTX, Images/OCR)
-- [ ] Knowledge Base & pgvector RAG retrieval with citations
+- [x] Tenant, Workspace, Project CRUD APIs & UI
+- [x] Full RBAC management & PostgreSQL RLS policies
+- [x] File Management Service + MinIO presigned upload/download
+- [x] Celery Workers + async document processing pipeline (PDF, DOCX, TXT, MD, CSV, XLSX, JSON, XML, HTML, PPTX, Images/OCR)
+- [x] Knowledge Base & pgvector RAG retrieval with citations
 
 ## Phase 3: Agent Management
 - [ ] Model Provider Management Service & UI

@@ -169,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {PRIMARY_NAVIGATION.find((n) => n.href === pathname)?.label ||
                 "Multi-Agent AI Orchestration"}
             </h1>
-            <Badge tone="info">Enterprise v2.0 · Phase 1</Badge>
+            <Badge tone="info">Enterprise v2.0 · Phase 2</Badge>
           </div>
           <div className="flex items-center gap-3 text-xs text-[var(--muted-foreground)]">
             {user ? (

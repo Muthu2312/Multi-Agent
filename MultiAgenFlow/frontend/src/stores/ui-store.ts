@@ -32,10 +32,13 @@ const safeStorage: StateStorage = {
 interface UIState {
   theme: ThemeMode;
   sidebarCollapsed: boolean;
+  activeWorkspaceId: string | null;
+  activeProjectId: string | null;
   toasts: ToastItem[];
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
   toggleSidebar: () => void;
+  setActiveScope: (workspaceId: string | null, projectId: string | null) => void;
   pushToast: (toast: Omit<ToastItem, "id">) => void;
   dismissToast: (id: string) => void;
 }
@@ -45,12 +48,16 @@ export const useUIStore = create<UIState>()(
     (set) => ({
       theme: "dark",
       sidebarCollapsed: false,
+      activeWorkspaceId: null,
+      activeProjectId: null,
       toasts: [],
       toggleTheme: () =>
         set((state) => ({ theme: state.theme === "dark" ? "light" : "dark" })),
       setTheme: (theme) => set({ theme }),
       toggleSidebar: () =>
         set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+      setActiveScope: (activeWorkspaceId, activeProjectId) =>
+        set({ activeWorkspaceId, activeProjectId }),
       pushToast: (toast) => {
         const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
@@ -67,6 +74,8 @@ export const useUIStore = create<UIState>()(
       partialize: (state) => ({
         theme: state.theme,
         sidebarCollapsed: state.sidebarCollapsed,
+        activeWorkspaceId: state.activeWorkspaceId,
+        activeProjectId: state.activeProjectId,
       }),
     }
   )

@@ -2,7 +2,17 @@
 
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle2, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Database,
+  FileText,
+  FolderKanban,
+  HardDrive,
+  RefreshCw,
+  ShieldCheck,
+  Users,
+  XCircle,
+} from "lucide-react";
 import {
   Badge,
   Button,
@@ -13,15 +23,21 @@ import {
   CardTitle,
   Skeleton,
 } from "@/components/ui/primitives";
-import { healthApi } from "@/services/api";
+import { healthApi, metricsApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth-store";
+
+function formatStorage(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user);
   const {
     data: health,
-    isLoading,
-    isError,
+    isLoading: healthLoading,
+    isError: healthError,
     refetch,
     isFetching,
   } = useQuery({
@@ -30,14 +46,49 @@ export default function DashboardPage() {
     refetchInterval: 30000,
   });
 
+  const { data: metrics, isLoading: metricsLoading } = useQuery({
+    queryKey: ["metrics", "dashboard"],
+    queryFn: metricsApi.dashboard,
+    refetchInterval: 15000,
+  });
+
+  const metricCards = metrics
+    ? [
+        {
+          label: "Workspaces & Projects",
+          value: `${metrics.workspaces_count} / ${metrics.projects_count}`,
+          icon: FolderKanban,
+        },
+        {
+          label: "Uploaded Files",
+          value: String(metrics.files_count),
+          icon: FileText,
+        },
+        {
+          label: "MinIO Storage Used",
+          value: formatStorage(metrics.file_storage_bytes),
+          icon: HardDrive,
+        },
+        {
+          label: "Knowledge Bases / Docs",
+          value: `${metrics.knowledge_bases_count} / ${metrics.ready_documents_count}`,
+          icon: Database,
+        },
+        {
+          label: "Tenant Users",
+          value: String(metrics.users_count),
+          icon: Users,
+        },
+      ]
+    : [];
+
   return (
     <div className="space-y-6">
-      {/* Live Backend Service Health */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">Platform Overview</h2>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Live infrastructure readiness and authenticated tenant security context.
+            Live backend metrics, infrastructure readiness, and authenticated tenant context.
           </p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => refetch()} disabled={isFetching}>
@@ -46,13 +97,36 @@ export default function DashboardPage() {
         </Button>
       </div>
 
+      {/* Live Backend Platform Counts */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        {metricsLoading ? (
+          Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-24 w-full" />)
+        ) : (
+          metricCards.map((card) => {
+            const Icon = card.icon;
+            return (
+              <Card key={card.label}>
+                <CardHeader className="flex flex-row items-center justify-between pb-1">
+                  <CardDescription>{card.label}</CardDescription>
+                  <Icon className="h-4 w-4 text-blue-400" />
+                </CardHeader>
+                <CardContent>
+                  <p className="text-2xl font-semibold tracking-tight">{card.value}</p>
+                </CardContent>
+              </Card>
+            );
+          })
+        )}
+      </div>
+
+      {/* Live Backend Service Health */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        {isLoading ? (
+        {healthLoading ? (
           Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-28 w-full" />)
-        ) : isError ? (
+        ) : healthError ? (
           <Card className="col-span-full border-red-500/30">
             <CardContent className="pt-5 text-xs text-red-400">
-              Unable to reach Backend API readiness endpoint. Start the FastAPI server on port 8000.
+              Unable to reach Backend API readiness endpoint.
             </CardContent>
           </Card>
         ) : (
@@ -136,23 +210,30 @@ export default function DashboardPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Telemetry & Domain Metrics Status</CardTitle>
+            <CardTitle>Orchestration & Execution Telemetry</CardTitle>
             <CardDescription>
-              Live agent, workflow, execution, token, and storage metrics populate as Phases 2–7 come online.
+              Live agent & workflow execution counts connect in Phases 3–5.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-xs text-[var(--muted-foreground)]">
             <div className="flex items-center justify-between rounded-lg border border-[var(--border)] p-3">
-              <span>API Version</span>
-              <span className="font-mono text-[var(--foreground)]">{health?.version || "—"}</span>
+              <span>Registered Agents</span>
+              <span className="font-mono text-[var(--foreground)]">
+                {metrics?.agents_count ?? 0} (Phase 3)
+              </span>
             </div>
             <div className="flex items-center justify-between rounded-lg border border-[var(--border)] p-3">
-              <span>Environment</span>
-              <span className="font-mono text-[var(--foreground)]">{health?.environment || "—"}</span>
+              <span>Active Workflows</span>
+              <span className="font-mono text-[var(--foreground)]">
+                {metrics?.active_workflows_count ?? 0} (Phase 4)
+              </span>
             </div>
             <div className="flex items-center justify-between rounded-lg border border-[var(--border)] p-3">
-              <span>Agents / Workflows / Executions</span>
-              <Badge tone="neutral">Pending Phase 3–5 Persistence</Badge>
+              <span>Total / Successful / Failed Executions</span>
+              <span className="font-mono text-[var(--foreground)]">
+                {metrics?.total_executions_count ?? 0} / {metrics?.successful_executions_count ?? 0} /{" "}
+                {metrics?.failed_executions_count ?? 0}
+              </span>
             </div>
           </CardContent>
         </Card>

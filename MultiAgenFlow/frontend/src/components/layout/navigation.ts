@@ -47,7 +47,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/workspaces",
     group: "Core",
     icon: FolderKanban,
-    phase: "Phase 2",
+    phase: "Phase 2 (Active)",
     description: "Tenant workspaces, project isolation boundaries, and resource quotas.",
   },
   {
@@ -92,7 +92,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/files",
     group: "Knowledge & Tools",
     icon: FileText,
-    phase: "Phase 2",
+    phase: "Phase 2 (Active)",
     description: "MinIO presigned uploads, security scanning, OCR, and document versioning.",
   },
   {
@@ -101,7 +101,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/knowledge-bases",
     group: "Knowledge & Tools",
     icon: Database,
-    phase: "Phase 2",
+    phase: "Phase 2 (Active)",
     description: "pgvector RAG collections, chunking strategies, reranking, and retrieval testing.",
   },
   {
@@ -173,7 +173,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/api-keys",
     group: "Administration",
     icon: KeyRound,
-    phase: "Phase 1 / 2",
+    phase: "Phase 2 (Active)",
     description: "Scoped API key lifecycle management and encrypted credential metadata.",
   },
   {
@@ -182,7 +182,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/users",
     group: "Administration",
     icon: Users,
-    phase: "Phase 2",
+    phase: "Phase 2 (Active)",
     description: "Tenant users, RBAC roles, workspace/project grants, and active sessions.",
   },
   {

@@ -14,6 +14,16 @@ from app.models.identity import (
     UserRole,
     Workspace,
 )
+from app.models.knowledge import (
+    Document,
+    DocumentChunk,
+    EmbeddingRecord,
+    FileProcessingJob,
+    FileRecord,
+    FileVersion,
+    KnowledgeBase,
+    KnowledgeBaseDocument,
+)
 
 __all__ = [
     "Base",
@@ -28,4 +38,12 @@ __all__ = [
     "Workspace",
     "Project",
     "AuditLog",
+    "FileRecord",
+    "FileVersion",
+    "FileProcessingJob",
+    "Document",
+    "DocumentChunk",
+    "EmbeddingRecord",
+    "KnowledgeBase",
+    "KnowledgeBaseDocument",
 ]
