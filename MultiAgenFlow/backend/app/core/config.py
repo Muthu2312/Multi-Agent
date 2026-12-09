@@ -1,0 +1,95 @@
+"""Centralized application configuration with environment validation."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ROOT_DIR = BACKEND_DIR.parent
+
+
+class Settings(BaseSettings):
+    """Typed settings loaded from environment variables and root .env file."""
+
+    model_config = SettingsConfigDict(
+        env_file=str(ROOT_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "MultiAgentFlow"
+    app_env: Literal["development", "testing", "staging", "production"] = "development"
+    debug: bool = True
+    log_level: str = "INFO"
+    log_format: Literal["json", "console"] = "json"
+
+    backend_host: str = "0.0.0.0"
+    backend_port: int = 8000
+    cors_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost",
+        ]
+    )
+
+    # Database (PostgreSQL + pgvector in prod; SQLite supported for isolated unit tests)
+    database_url: str = "sqlite+aiosqlite:///./dev_platform.db"
+
+    # Redis & Celery
+    redis_url: str = "redis://localhost:6379/0"
+    celery_broker_url: str = "redis://localhost:6379/1"
+    celery_result_backend: str = "redis://localhost:6379/2"
+
+    # MinIO Object Storage
+    minio_endpoint: str = "localhost:9000"
+    minio_access_key: str = "minioadmin"
+    minio_secret_key: str = "minioadmin_dev_secret"
+    minio_secure: bool = False
+    minio_default_bucket: str = "multiagentflow-artifacts"
+
+    # Security & JWT
+    jwt_secret_key: str = "replace_with_64_char_random_hex_secret_for_local_dev_only"
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 7
+    credentials_encryption_key: str = ""
+    rate_limit_per_minute: int = 120
+
+    # Bootstrap Admin
+    bootstrap_tenant_name: str = "Default Organization"
+    bootstrap_tenant_slug: str = "default-org"
+    bootstrap_admin_email: str = "admin@multiagentflow.dev"
+    bootstrap_admin_password: str = "ChangeMe!12345"
+
+    # Observability
+    otel_service_name: str = "multiagentflow-backend"
+    otel_exporter_otlp_endpoint: str = "http://localhost:4317"
+    otel_enabled: bool = False
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @property
+    def sync_database_url(self) -> str:
+        """Return synchronous SQLAlchemy URL for Alembic migrations."""
+        if self.database_url.startswith("postgresql+asyncpg://"):
+            return self.database_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
+        if self.database_url.startswith("sqlite+aiosqlite://"):
+            return self.database_url.replace("sqlite+aiosqlite://", "sqlite://", 1)
+        return self.database_url
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()

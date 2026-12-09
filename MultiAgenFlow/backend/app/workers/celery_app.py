@@ -1,0 +1,37 @@
+"""Celery distributed worker application configuration and Phase 1 health tasks."""
+
+from __future__ import annotations
+
+from celery import Celery
+
+from app.core.config import get_settings
+
+settings = get_settings()
+
+celery_app = Celery(
+    "multiagentflow",
+    broker=settings.celery_broker_url,
+    backend=settings.celery_result_backend,
+)
+
+celery_app.conf.update(
+    task_serializer="json",
+    result_serializer="json",
+    accept_content=["json"],
+    timezone="UTC",
+    enable_utc=True,
+    task_acks_late=True,
+    worker_prefetch_multiplier=1,
+    task_routes={
+        "app.workers.tasks.ingestion.*": {"queue": "ingestion"},
+        "app.workers.tasks.parsing.*": {"queue": "parsing"},
+        "app.workers.tasks.embedding.*": {"queue": "embedding"},
+        "app.workers.tasks.execution.*": {"queue": "execution"},
+    },
+)
+
+
+@celery_app.task(name="app.workers.health.ping")
+def worker_ping() -> dict[str, str]:
+    """Liveness check task for Celery worker pools."""
+    return {"status": "pong"}
