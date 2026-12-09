@@ -289,3 +289,17 @@ async def test_multiformat_file_pipeline_versioning_and_rag_query(
         json={"query": "CFO approval"},
     )
     assert intruder_resp.status_code == 404
+
+
+def test_pgvector_cosine_operator_compiles_without_cast() -> None:
+    from pgvector.sqlalchemy import Vector
+    from sqlalchemy import Float, bindparam, select
+    from sqlalchemy.dialects import postgresql
+    from app.models.knowledge import EMBEDDING_DIMENSIONS, EmbeddingRecord
+
+    expr = EmbeddingRecord.embedding.op("<=>", return_type=Float)(
+        bindparam("qvec", [0.0] * EMBEDDING_DIMENSIONS, type_=Vector(EMBEDDING_DIMENSIONS))
+    )
+    sql = str(select(expr).compile(dialect=postgresql.dialect()))
+    assert "embeddings.embedding <=>" in sql
+    assert "CAST(" not in sql

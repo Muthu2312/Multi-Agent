@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Float, bindparam, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.models.knowledge import (
+    EMBEDDING_DIMENSIONS,
     Document,
     DocumentChunk,
     EmbeddingRecord,
@@ -58,7 +60,9 @@ async def query_knowledge_base(
     candidates: list[tuple[DocumentChunk, Document, float]] = []
 
     if is_postgres:
-        distance_expr = EmbeddingRecord.embedding.cosine_distance(query_vec)
+        distance_expr = EmbeddingRecord.embedding.op("<=>", return_type=Float)(
+            bindparam("qvec", query_vec, type_=Vector(EMBEDDING_DIMENSIONS))
+        )
         stmt = (
             select(DocumentChunk, Document, (1.0 - distance_expr).label("vector_score"))
             .join(EmbeddingRecord, EmbeddingRecord.chunk_id == DocumentChunk.id)
