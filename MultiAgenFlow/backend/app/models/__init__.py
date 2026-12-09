@@ -1,6 +1,13 @@
 """ORM model registry exported for SQLAlchemy and Alembic."""
 
 from app.core.database import Base
+from app.models.agents import (
+    Agent,
+    AgentTestRun,
+    AgentVersion,
+    LLMProvider,
+    ModelConfiguration,
+)
 from app.models.identity import (
     APIKey,
     AuditLog,
@@ -46,4 +53,9 @@ __all__ = [
     "EmbeddingRecord",
     "KnowledgeBase",
     "KnowledgeBaseDocument",
+    "LLMProvider",
+    "ModelConfiguration",
+    "Agent",
+    "AgentVersion",
+    "AgentTestRun",
 ]

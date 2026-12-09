@@ -1,0 +1,350 @@
+"""Pluggable LLM Provider adapters, connection probing, retries, and circuit breakers."""
+
+from __future__ import annotations
+
+import ipaddress
+import time
+from dataclasses import dataclass
+from urllib.parse import urlparse
+
+import httpx
+
+from app.core.exceptions import AppError
+from app.models.agents import LLMProvider, ModelConfiguration
+from app.security.secrets import decrypt_secret
+
+DEFAULT_PROVIDER_BASE_URLS = {
+    "openai": "https://api.openai.com/v1",
+    "anthropic": "https://api.anthropic.com",
+    "google_gemini": "https://generativelanguage.googleapis.com",
+    "ollama": "http://localhost:11434",
+    "vllm": "http://localhost:8001/v1",
+}
+
+BLOCKED_METADATA_IPS = {"169.254.169.254", "169.254.170.2", "100.100.100.200"}
+
+
+def validate_provider_url(url: str | None) -> str | None:
+    if not url:
+        return None
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise AppError(
+            code="INVALID_PROVIDER_URL",
+            message="Provider base_url must be a valid http or https URL.",
+            status_code=400,
+        )
+    host = parsed.hostname.lower()
+    if host in BLOCKED_METADATA_IPS:
+        raise AppError(
+            code="SSRF_BLOCKED",
+            message="Cloud metadata endpoints are blocked by SSRF policy.",
+            status_code=400,
+        )
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_link_local:
+            raise AppError(
+                code="SSRF_BLOCKED",
+                message="Link-local IP addresses are blocked by SSRF policy.",
+                status_code=400,
+            )
+    except ValueError:
+        pass
+    return url.strip().rstrip("/")
+
+
+@dataclass
+class CircuitState:
+    failures: int = 0
+    open_until: float = 0.0
+
+
+_circuit_breakers: dict[str, CircuitState] = {}
+
+
+def _check_circuit(provider_id: str) -> None:
+    state = _circuit_breakers.get(provider_id)
+    if state and state.open_until > time.time():
+        raise AppError(
+            code="PROVIDER_CIRCUIT_OPEN",
+            message="Provider circuit breaker is temporarily open due to repeated failures.",
+            status_code=503,
+        )
+
+
+def _record_success(provider_id: str) -> None:
+    _circuit_breakers.pop(provider_id, None)
+
+
+def _record_failure(provider_id: str) -> None:
+    state = _circuit_breakers.setdefault(provider_id, CircuitState())
+    state.failures += 1
+    if state.failures >= 3:
+        state.open_until = time.time() + 30.0
+
+
+@dataclass
+class LLMCallResult:
+    content: str
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    estimated_cost_usd: float
+    provider_name: str
+    model_name: str
+
+
+async def test_provider_connection(provider: LLMProvider) -> tuple[bool, str, list[str]]:
+    """Test real HTTP connectivity against the configured LLM provider endpoint."""
+    base = validate_provider_url(provider.base_url) or DEFAULT_PROVIDER_BASE_URLS.get(
+        provider.provider_type, ""
+    )
+    if not base:
+        return False, "base_url is required for this provider type.", []
+
+    api_key = decrypt_secret(provider.encrypted_api_key)
+    ptype = provider.provider_type
+
+    if ptype in {"openai", "azure_openai", "anthropic", "google_gemini"} and not api_key:
+        return False, "API key is not configured for this cloud provider.", []
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            if ptype == "ollama":
+                resp = await client.get(f"{base}/api/tags")
+                resp.raise_for_status()
+                models = [m["name"] for m in resp.json().get("models", []) if "name" in m]
+                return True, "Connected to Ollama", models[:25]
+
+            if ptype == "anthropic":
+                resp = await client.get(
+                    f"{base}/v1/models",
+                    headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                )
+                resp.raise_for_status()
+                models = [m["id"] for m in resp.json().get("data", []) if "id" in m]
+                return True, "Connected to Anthropic", models[:25]
+
+            if ptype == "google_gemini":
+                resp = await client.get(f"{base}/v1beta/models", params={"key": api_key})
+                resp.raise_for_status()
+                models = [m["name"].replace("models/", "") for m in resp.json().get("models", [])]
+                return True, "Connected to Google Gemini", models[:25]
+
+            if ptype == "azure_openai":
+                api_ver = provider.settings_json.get("api_version", "2024-06-01")
+                resp = await client.get(
+                    f"{base}/openai/models",
+                    params={"api-version": api_ver},
+                    headers={"api-key": api_key},
+                )
+                resp.raise_for_status()
+                models = [m["id"] for m in resp.json().get("data", []) if "id" in m]
+                return True, "Connected to Azure OpenAI", models[:25]
+
+            # openai, vllm, openai_compatible
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            resp = await client.get(f"{base}/models", headers=headers)
+            resp.raise_for_status()
+            models = [m["id"] for m in resp.json().get("data", []) if "id" in m]
+            return True, f"Connected to {ptype}", models[:25]
+
+    except httpx.HTTPStatusError as exc:
+        return False, f"Upstream HTTP {exc.response.status_code}: {exc.response.text[:200]}", []
+    except Exception as exc:
+        return False, f"Connection error: {exc}", []
+
+
+async def _call_single_model(
+    *,
+    provider: LLMProvider,
+    model_cfg: ModelConfiguration,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    timeout_seconds: int,
+) -> LLMCallResult:
+    _check_circuit(provider.id)
+    base = validate_provider_url(provider.base_url) or DEFAULT_PROVIDER_BASE_URLS.get(
+        provider.provider_type, ""
+    )
+    if not base:
+        raise AppError("PROVIDER_MISCONFIGURED", "Missing provider base URL.", 400)
+
+    api_key = decrypt_secret(provider.encrypted_api_key)
+    ptype = provider.provider_type
+
+    if ptype in {"openai", "azure_openai", "anthropic", "google_gemini"} and not api_key:
+        raise AppError(
+            "PROVIDER_MISSING_CREDENTIALS",
+            f"Provider '{provider.name}' ({ptype}) does not have an API key configured.",
+            400,
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=float(timeout_seconds)) as client:
+            if ptype == "anthropic":
+                sys_msgs = [m["content"] for m in messages if m["role"] == "system"]
+                non_sys = [m for m in messages if m["role"] != "system"]
+                resp = await client.post(
+                    f"{base}/v1/messages",
+                    headers={
+                        "x-api-key": api_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": model_cfg.model_name,
+                        "system": "\n\n".join(sys_msgs),
+                        "messages": non_sys,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                text = "".join(b.get("text", "") for b in body.get("content", []))
+                usage = body.get("usage", {})
+                p_tok = int(usage.get("input_tokens", 0))
+                c_tok = int(usage.get("output_tokens", 0))
+
+            elif ptype == "google_gemini":
+                sys_msgs = [m["content"] for m in messages if m["role"] == "system"]
+                user_text = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
+                resp = await client.post(
+                    f"{base}/v1beta/models/{model_cfg.model_name}:generateContent",
+                    params={"key": api_key},
+                    json={
+                        "systemInstruction": {"parts": [{"text": "\n\n".join(sys_msgs)}]},
+                        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+                        "generationConfig": {
+                            "temperature": temperature,
+                            "maxOutputTokens": max_tokens,
+                        },
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                cands = body.get("candidates", [])
+                text = (
+                    "".join(
+                        p.get("text", "")
+                        for p in cands[0].get("content", {}).get("parts", [])
+                    )
+                    if cands
+                    else ""
+                )
+                umeta = body.get("usageMetadata", {})
+                p_tok = int(umeta.get("promptTokenCount", 0))
+                c_tok = int(umeta.get("candidatesTokenCount", 0))
+
+            elif ptype == "ollama":
+                resp = await client.post(
+                    f"{base}/api/chat",
+                    json={
+                        "model": model_cfg.model_name,
+                        "messages": messages,
+                        "stream": False,
+                        "options": {"temperature": temperature, "num_predict": max_tokens},
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                text = body.get("message", {}).get("content", "")
+                p_tok = int(body.get("prompt_eval_count", 0))
+                c_tok = int(body.get("eval_count", 0))
+
+            else:
+                # openai, vllm, openai_compatible, azure_openai
+                if ptype == "azure_openai":
+                    api_ver = provider.settings_json.get("api_version", "2024-06-01")
+                    url = f"{base}/openai/deployments/{model_cfg.model_name}/chat/completions?api-version={api_ver}"
+                    headers = {"api-key": api_key, "Content-Type": "application/json"}
+                else:
+                    url = f"{base}/chat/completions"
+                    headers = {"Content-Type": "application/json"}
+                    if api_key:
+                        headers["Authorization"] = f"Bearer {api_key}"
+
+                resp = await client.post(
+                    url,
+                    headers=headers,
+                    json={
+                        "model": model_cfg.model_name,
+                        "messages": messages,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                    },
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                text = body["choices"][0]["message"]["content"]
+                usage = body.get("usage", {})
+                p_tok = int(usage.get("prompt_tokens", 0))
+                c_tok = int(usage.get("completion_tokens", 0))
+
+        _record_success(provider.id)
+        cost = (p_tok / 1000.0) * model_cfg.input_cost_per_1k + (
+            c_tok / 1000.0
+        ) * model_cfg.output_cost_per_1k
+        return LLMCallResult(
+            content=text,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            total_tokens=p_tok + c_tok,
+            estimated_cost_usd=round(cost, 6),
+            provider_name=provider.name,
+            model_name=model_cfg.model_name,
+        )
+    except AppError:
+        _record_failure(provider.id)
+        raise
+    except Exception as exc:
+        _record_failure(provider.id)
+        raise AppError(
+            code="LLM_UPSTREAM_ERROR",
+            message=f"Model '{model_cfg.model_name}' call failed: {exc}",
+            status_code=502,
+        ) from exc
+
+
+async def invoke_with_fallback(
+    *,
+    primary: tuple[LLMProvider, ModelConfiguration],
+    fallback: tuple[LLMProvider, ModelConfiguration] | None,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+    timeout_seconds: int,
+    max_retries: int = 1,
+) -> LLMCallResult:
+    """Invoke primary model with retries, falling back to fallback model on error."""
+    last_err: Exception | None = None
+    p_prov, p_cfg = primary
+    for attempt in range(max(1, max_retries + 1)):
+        try:
+            return await _call_single_model(
+                provider=p_prov,
+                model_cfg=p_cfg,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout_seconds=timeout_seconds,
+            )
+        except Exception as exc:
+            last_err = exc
+
+    if fallback is not None:
+        f_prov, f_cfg = fallback
+        return await _call_single_model(
+            provider=f_prov,
+            model_cfg=f_cfg,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout_seconds=timeout_seconds,
+        )
+
+    assert last_err is not None
+    raise last_err

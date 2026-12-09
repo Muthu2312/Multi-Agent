@@ -45,6 +45,11 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch: pytest.Monke
         "embeddings",
         "knowledge_bases",
         "knowledge_base_documents",
+        "llm_providers",
+        "model_configurations",
+        "agents",
+        "agent_versions",
+        "agent_test_runs",
     }
     assert expected_tables.issubset(tables)
     sync_engine.dispose()

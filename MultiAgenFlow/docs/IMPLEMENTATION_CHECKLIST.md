@@ -1,7 +1,7 @@
 # Persistent Implementation Checklist
 
 Last Updated: 2026-12-10
-Current Phase: Phase 2 — Core Platform (Completed)
+Current Phase: Phase 3 — Agent Management (Completed)
 
 ## Architecture & Design Deliverables
 - [x] System architecture diagram (`docs/architecture/SYSTEM_ARCHITECTURE.md`)
@@ -32,10 +32,10 @@ Current Phase: Phase 2 — Core Platform (Completed)
 - [x] Knowledge Base & pgvector RAG retrieval with citations
 
 ## Phase 3: Agent Management
-- [ ] Model Provider Management Service & UI
-- [ ] Agent Registry, Versioning, Clone, Publish, Disable, Delete
-- [ ] Visual Agent Builder (React Flow) + Monaco schema/prompt editor
-- [ ] Independent Agent Sandbox Testing
+- [x] Model Provider Management Service & UI
+- [x] Agent Registry, Versioning, Clone, Publish, Disable, Delete
+- [x] Visual Agent Builder (React Flow) + Monaco schema/prompt editor
+- [x] Independent Agent Sandbox Testing
 
 ## Phase 4: Workflow Builder
 - [ ] Visual Workflow Builder (React Flow, 20 node types, typed edges)

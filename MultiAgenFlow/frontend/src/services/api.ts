@@ -1,5 +1,9 @@
 import { useAuthStore } from "@/stores/auth-store";
 import type {
+  AgentConfigPayload,
+  AgentItem,
+  AgentTestRunItem,
+  AgentVersionItem,
   APIKeyCreated,
   APIKeyItem,
   ApiErrorPayload,
@@ -12,7 +16,10 @@ import type {
   HealthResponse,
   KnowledgeBaseItem,
   KnowledgeQueryResponse,
+  LLMProviderItem,
+  ModelConfigItem,
   Project,
+  ProviderTestResult,
   RoleSummary,
   TenantSummary,
   TenantUser,
@@ -284,4 +291,85 @@ export const knowledgeBasesApi = {
       body: JSON.stringify(payload),
     }),
   delete: (kbId: string) => apiRequest<void>(`/knowledge-bases/${kbId}`, { method: "DELETE" }),
+};
+
+export const providersApi = {
+  list: () => apiRequest<LLMProviderItem[]>("/model-providers"),
+  create: (payload: {
+    name: string;
+    provider_type: string;
+    base_url?: string;
+    api_key?: string;
+    is_default?: boolean;
+    rate_limit_rpm?: number;
+  }) => apiRequest<LLMProviderItem>("/model-providers", { method: "POST", body: JSON.stringify(payload) }),
+  test: (providerId: string) =>
+    apiRequest<ProviderTestResult>(`/model-providers/${providerId}/test`, { method: "POST" }),
+  addModel: (
+    providerId: string,
+    payload: {
+      model_name: string;
+      display_name: string;
+      model_type?: "chat" | "embedding" | "rerank";
+      context_window?: number;
+      max_output_tokens?: number;
+      input_cost_per_1k?: number;
+      output_cost_per_1k?: number;
+      is_default?: boolean;
+    }
+  ) =>
+    apiRequest<ModelConfigItem>(`/model-providers/${providerId}/models`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  delete: (providerId: string) =>
+    apiRequest<void>(`/model-providers/${providerId}`, { method: "DELETE" }),
+};
+
+export const agentsApi = {
+  list: (params?: { project_id?: string; agent_type?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.agent_type) qs.set("agent_type", params.agent_type);
+    if (params?.status) qs.set("status", params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiRequest<AgentItem[]>(`/agents${suffix}`);
+  },
+  get: (agentId: string) => apiRequest<AgentItem>(`/agents/${agentId}`),
+  create: (payload: {
+    workspace_id: string;
+    project_id: string;
+    name: string;
+    slug: string;
+    description: string;
+    agent_type: string;
+    config: Partial<AgentConfigPayload>;
+  }) => apiRequest<AgentItem>("/agents", { method: "POST", body: JSON.stringify(payload) }),
+  update: (
+    agentId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      agent_type?: string;
+      create_new_version?: boolean;
+      config?: Partial<AgentConfigPayload>;
+    }
+  ) => apiRequest<AgentItem>(`/agents/${agentId}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  versions: (agentId: string) => apiRequest<AgentVersionItem[]>(`/agents/${agentId}/versions`),
+  publish: (agentId: string) =>
+    apiRequest<AgentItem>(`/agents/${agentId}/publish`, { method: "POST" }),
+  disable: (agentId: string) =>
+    apiRequest<AgentItem>(`/agents/${agentId}/disable`, { method: "POST" }),
+  clone: (agentId: string, payload: { name: string; slug: string }) =>
+    apiRequest<AgentItem>(`/agents/${agentId}/clone`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  test: (agentId: string, payload: { input_payload: Record<string, unknown> }) =>
+    apiRequest<AgentTestRunItem>(`/agents/${agentId}/test`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  runs: (agentId: string) => apiRequest<AgentTestRunItem[]>(`/agents/${agentId}/runs`),
+  delete: (agentId: string) => apiRequest<void>(`/agents/${agentId}`, { method: "DELETE" }),
 };

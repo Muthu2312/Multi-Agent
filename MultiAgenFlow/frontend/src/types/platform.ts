@@ -235,3 +235,118 @@ export interface DashboardMetrics {
   successful_executions_count: number;
   failed_executions_count: number;
 }
+
+export interface ModelConfigItem {
+  id: string;
+  provider_id: string;
+  model_name: string;
+  display_name: string;
+  model_type: string;
+  context_window: number;
+  max_output_tokens: number;
+  input_cost_per_1k: number;
+  output_cost_per_1k: number;
+  is_default: boolean;
+  is_enabled: boolean;
+  settings_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface LLMProviderItem {
+  id: string;
+  tenant_id: string;
+  name: string;
+  provider_type: string;
+  base_url: string | null;
+  has_api_key: boolean;
+  key_hint: string;
+  is_enabled: boolean;
+  is_default: boolean;
+  rate_limit_rpm: number;
+  settings_json: Record<string, unknown>;
+  last_health_status: string;
+  last_checked_at: string | null;
+  models: ModelConfigItem[];
+  created_at: string;
+}
+
+export interface ProviderTestResult {
+  provider_id: string;
+  healthy: boolean;
+  status: string;
+  detail: string;
+  discovered_models: string[];
+}
+
+export interface AgentConfigPayload {
+  system_instructions: string;
+  role_responsibilities: string;
+  model_config_id: string | null;
+  fallback_model_config_id: string | null;
+  temperature: number;
+  max_tokens: number;
+  context_window: number;
+  memory_config_json: Record<string, unknown>;
+  tool_permissions_json: string[];
+  mcp_server_permissions_json: string[];
+  knowledge_base_ids_json: string[];
+  file_access_json: { mode?: string; file_ids?: string[] };
+  input_schema_json: Record<string, unknown>;
+  output_schema_json: Record<string, unknown>;
+  retry_config_json: { max_retries?: number; backoff_seconds?: number };
+  timeout_seconds: number;
+  execution_limits_json: { max_iterations?: number; max_cost_usd?: number };
+  guardrails_config_json: {
+    prompt_injection_check?: boolean;
+    pii_redaction?: boolean;
+    untrusted_data_isolation?: boolean;
+  };
+  human_approval_required: boolean;
+  ui_graph_json: Record<string, unknown>;
+}
+
+export interface AgentVersionItem extends AgentConfigPayload {
+  id: string;
+  agent_id: string;
+  version_number: number;
+  status: string;
+  published_at: string | null;
+  created_at: string;
+}
+
+export interface AgentItem {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  description: string;
+  agent_type: string;
+  status: string;
+  current_version: number;
+  published_version: number | null;
+  active_config: AgentVersionItem | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentTestRunItem {
+  id: string;
+  agent_id: string;
+  agent_version_id: string;
+  correlation_id: string;
+  status: string;
+  input_payload_json: Record<string, unknown>;
+  output_payload_json: Record<string, unknown>;
+  context_summary_json: Record<string, unknown>;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  latency_ms: number;
+  error_message: string | null;
+  logs_json: Array<Record<string, unknown>>;
+  started_at: string;
+  completed_at: string | null;
+}

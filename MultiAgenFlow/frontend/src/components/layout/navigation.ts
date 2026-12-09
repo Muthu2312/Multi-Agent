@@ -56,7 +56,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/agent-builder",
     group: "Build",
     icon: Network,
-    phase: "Phase 3",
+    phase: "Phase 3 (Active)",
     description: "Visual React Flow studio for configuring agent models, tools, KBs, and guardrails.",
   },
   {
@@ -65,7 +65,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/agents",
     group: "Build",
     icon: Bot,
-    phase: "Phase 3",
+    phase: "Phase 3 (Active)",
     description: "Versioned agent catalog with sandbox testing, publishing, and lifecycle controls.",
   },
   {
@@ -128,7 +128,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/providers",
     group: "Knowledge & Tools",
     icon: Cpu,
-    phase: "Phase 3",
+    phase: "Phase 3 (Active)",
     description: "OpenAI, Anthropic, Gemini, Azure, Ollama, vLLM, and fallback strategies.",
   },
   {

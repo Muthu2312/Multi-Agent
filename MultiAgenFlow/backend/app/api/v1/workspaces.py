@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db_session
 from app.core.exceptions import ConflictError, NotFoundError
+from app.models.agents import Agent, AgentTestRun
 from app.models.identity import AuditLog, Project, Role, Tenant, User, UserRole, Workspace
 from app.models.knowledge import Document, FileRecord, KnowledgeBase
 from app.schemas.core_platform import (
@@ -523,6 +524,26 @@ async def get_dashboard_metrics(
     user_cnt = (
         await session.execute(select(func.count(User.id)).where(User.tenant_id == tid))
     ).scalar_one()
+    agent_cnt = (
+        await session.execute(select(func.count(Agent.id)).where(Agent.tenant_id == tid))
+    ).scalar_one()
+    run_cnt = (
+        await session.execute(select(func.count(AgentTestRun.id)).where(AgentTestRun.tenant_id == tid))
+    ).scalar_one()
+    run_ok_cnt = (
+        await session.execute(
+            select(func.count(AgentTestRun.id)).where(
+                AgentTestRun.tenant_id == tid, AgentTestRun.status == "completed"
+            )
+        )
+    ).scalar_one()
+    run_fail_cnt = (
+        await session.execute(
+            select(func.count(AgentTestRun.id)).where(
+                AgentTestRun.tenant_id == tid, AgentTestRun.status == "failed"
+            )
+        )
+    ).scalar_one()
 
     return DashboardMetricsResponse(
         workspaces_count=int(ws_cnt),
@@ -533,4 +554,8 @@ async def get_dashboard_metrics(
         ready_documents_count=int(ready_doc_cnt),
         knowledge_bases_count=int(kb_cnt),
         users_count=int(user_cnt),
+        agents_count=int(agent_cnt),
+        total_executions_count=int(run_cnt),
+        successful_executions_count=int(run_ok_cnt),
+        failed_executions_count=int(run_fail_cnt),
     )
