@@ -19,7 +19,20 @@ async function parseError(response: Response): Promise<ApiClientError> {
   try {
     const data = (await response.json()) as ApiErrorPayload;
     if (data?.error) {
-      return new ApiClientError(data.error.message, response.status, data.error.code);
+      let message = data.error.message;
+      if (Array.isArray(data.error.details) && data.error.details.length > 0) {
+        const detailText = data.error.details
+          .map((item: { loc?: Array<string | number>; msg?: string }) => {
+            const field = item.loc?.slice(-1)[0];
+            return field ? `${String(field)}: ${item.msg || "invalid"}` : item.msg;
+          })
+          .filter(Boolean)
+          .join("; ");
+        if (detailText) {
+          message = `${message} (${detailText})`;
+        }
+      }
+      return new ApiClientError(message, response.status, data.error.code);
     }
   } catch {
     // fallback below

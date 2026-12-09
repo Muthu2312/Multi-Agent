@@ -9,6 +9,14 @@ import { ApiClientError, authApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth-store";
 import { useUIStore } from "@/stores/ui-store";
 
+function toSlug(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const setAuth = useAuthStore((s) => s.setAuth);
@@ -16,22 +24,41 @@ export default function RegisterPage() {
 
   const [tenantName, setTenantName] = useState("");
   const [tenantSlug, setTenantSlug] = useState("");
+  const [slugEdited, setSlugEdited] = useState(false);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const handleNameChange = (value: string) => {
+    setTenantName(value);
+    if (!slugEdited) {
+      setTenantSlug(toSlug(value));
+    }
+  };
+
+  const handleSlugChange = (value: string) => {
+    setSlugEdited(true);
+    setTenantSlug(value.toLowerCase().replace(/[^a-z0-9-]+/g, "-"));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    const normalizedSlug = toSlug(tenantSlug);
+    if (normalizedSlug.length < 2) {
+      setError("Organization Slug must contain at least 2 letters or numbers (e.g. my-org).");
+      return;
+    }
+    setTenantSlug(normalizedSlug);
     setLoading(true);
     try {
       const res = await authApi.register({
-        tenant_name: tenantName,
-        tenant_slug: tenantSlug,
-        full_name: fullName,
-        email,
+        tenant_name: tenantName.trim(),
+        tenant_slug: normalizedSlug,
+        full_name: fullName.trim(),
+        email: email.trim(),
         password,
       });
       setAuth(res);
@@ -73,8 +100,9 @@ export default function RegisterPage() {
               <Input
                 id="tenantName"
                 required
+                minLength={2}
                 value={tenantName}
-                onChange={(e) => setTenantName(e.target.value)}
+                onChange={(e) => handleNameChange(e.target.value)}
                 placeholder="Acme AI Labs"
               />
             </div>
@@ -87,9 +115,12 @@ export default function RegisterPage() {
                 required
                 pattern="[a-z0-9-]+"
                 value={tenantSlug}
-                onChange={(e) => setTenantSlug(e.target.value.toLowerCase())}
+                onChange={(e) => handleSlugChange(e.target.value)}
                 placeholder="acme-ai-labs"
               />
+              <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
+                Lowercase letters, numbers, and hyphens only (no dots or spaces).
+              </p>
             </div>
             <div>
               <label htmlFor="fullName" className="mb-1 block text-xs font-medium">
@@ -98,6 +129,7 @@ export default function RegisterPage() {
               <Input
                 id="fullName"
                 required
+                minLength={2}
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Jane Doe"
