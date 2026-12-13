@@ -1,0 +1,123 @@
+version: "1"
+
+services:
+  # FastAPI Backend API & LangGraph Orchestration Service
+  - type: web
+    name: multiagentflow-api
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
+    healthCheckPath: /api/v1/health/live
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: LOG_FORMAT
+        value: json
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CREDENTIALS_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        value: "https://multiagenflow.workers.dev,http://localhost:3000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: multiagentflow-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: multiagentflow-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: multiagentflow-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: multiagentflow-redis
+          property: connectionString
+      - key: MINIO_ENDPOINT
+        sync: false
+      - key: MINIO_ACCESS_KEY
+        sync: false
+      - key: MINIO_SECRET_KEY
+        sync: false
+      - key: MINIO_SECURE
+        value: "true"
+
+  # Celery Distributed Background Worker (Ingestion, Parsing, Embedding, Execution)
+  - type: worker
+    name: multiagentflow-worker
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: celery -A app.workers.celery_app:celery_app worker --loglevel=info -Q ingestion,parsing,embedding,execution
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: APP_ENV
+        value: production
+      - key: DEBUG
+        value: "false"
+      - key: JWT_SECRET_KEY
+        fromService:
+          type: web
+          name: multiagentflow-api
+          envVarKey: JWT_SECRET_KEY
+      - key: CREDENTIALS_ENCRYPTION_KEY
+        fromService:
+          type: web
+          name: multiagentflow-api
+          envVarKey: CREDENTIALS_ENCRYPTION_KEY
+      - key: DATABASE_URL
+        fromDatabase:
+          name: multiagentflow-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: multiagentflow-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: keyvalue
+          name: multiagentflow-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: keyvalue
+          name: multiagentflow-redis
+          property: connectionString
+      - key: MINIO_ENDPOINT
+        sync: false
+      - key: MINIO_ACCESS_KEY
+        sync: false
+      - key: MINIO_SECRET_KEY
+        sync: false
+      - key: MINIO_SECURE
+        value: "true"
+
+  # Managed Redis / Valkey Cache & Celery Broker
+  - type: keyvalue
+    name: multiagentflow-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+databases:
+  # Managed PostgreSQL 16 (enable pgvector extension for RAG embeddings)
+  - name: multiagentflow-db
+    databaseName: multiagentflow
+    user: maf_user
+    plan: free
+    postgresMajorVersion: "16"
+    ipAllowList: []
