@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from sqlalchemy import DateTime, MetaData, String, text
 from sqlalchemy.ext.asyncio import (
@@ -60,15 +62,41 @@ _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
+def prepare_async_engine_config(database_url: str) -> tuple[str, dict[str, Any]]:
+    """Strip asyncpg-unsupported libpq query params (e.g., Neon sslmode/channel_binding) into connect_args."""
+    if database_url.startswith("sqlite"):
+        return database_url, {"check_same_thread": False}
+    if not database_url.startswith("postgresql+asyncpg://"):
+        return database_url, {}
+
+    parsed = urlsplit(database_url)
+    query_pairs = parse_qsl(parsed.query, keep_blank_values=True)
+    kept_pairs: list[tuple[str, str]] = []
+    connect_args: dict[str, Any] = {}
+    for key, val in query_pairs:
+        lower = key.lower()
+        if lower == "sslmode":
+            if val and val.lower() != "disable":
+                connect_args["ssl"] = val
+        elif lower == "channel_binding":
+            # asyncpg uses SASL/TLS automatically and rejects libpq's channel_binding kwarg
+            continue
+        else:
+            kept_pairs.append((key, val))
+
+    clean_url = urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, urlencode(kept_pairs), parsed.fragment)
+    )
+    return clean_url, connect_args
+
+
 def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         settings = get_settings()
-        connect_args = (
-            {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-        )
+        clean_url, connect_args = prepare_async_engine_config(settings.database_url)
         _engine = create_async_engine(
-            settings.database_url,
+            clean_url,
             echo=False,
             pool_pre_ping=True,
             connect_args=connect_args,

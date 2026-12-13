@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
+from app.core.config import Settings
+from app.core.database import prepare_async_engine_config
 from app.observability.logging import _redact_value
 
 
@@ -45,3 +47,19 @@ def test_secret_redaction_in_structured_logs() -> None:
     assert redacted["nested"]["api_key"] == "[REDACTED]"
     assert "abc.def.ghi" not in redacted["nested"]["note"]
     assert "sk-1234567890" not in redacted["nested"]["note"]
+
+
+def test_neon_database_url_normalization() -> None:
+    neon_uri = (
+        "postgresql://neondb_owner:secret@ep-demo-123.us-east-2.aws.neon.tech/"
+        "neondb?sslmode=require&channel_binding=require"
+    )
+    normalized = Settings(database_url=neon_uri)
+    assert normalized.database_url.startswith("postgresql+asyncpg://")
+    assert normalized.sync_database_url.startswith("postgresql+psycopg2://")
+    assert "sslmode=require" in normalized.sync_database_url
+
+    clean_url, connect_args = prepare_async_engine_config(normalized.database_url)
+    assert "sslmode" not in clean_url
+    assert "channel_binding" not in clean_url
+    assert connect_args == {"ssl": "require"}

@@ -26,9 +26,7 @@ services:
       - key: CORS_ORIGINS
         value: "https://multiagenflow.workers.dev,http://localhost:3000"
       - key: DATABASE_URL
-        fromDatabase:
-          name: multiagentflow-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -79,9 +77,7 @@ services:
           name: multiagentflow-api
           envVarKey: CREDENTIALS_ENCRYPTION_KEY
       - key: DATABASE_URL
-        fromDatabase:
-          name: multiagentflow-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -113,11 +109,4 @@ services:
     maxmemoryPolicy: noeviction
     ipAllowList: []
 
-databases:
-  # Managed PostgreSQL 16 (enable pgvector extension for RAG embeddings)
-  - name: multiagentflow-db
-    databaseName: multiagentflow
-    user: maf_user
-    plan: free
-    postgresMajorVersion: "16"
-    ipAllowList: []
+# External PostgreSQL (Neon with pgvector) is supplied via DATABASE_URL (`sync: false`).
