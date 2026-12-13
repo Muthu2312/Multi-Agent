@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt /app/requirements.txt
-RUN pip install --upgrade pip && pip install -r /app/requirements.txt
+RUN pip install --default-timeout=120 --retries=5 --upgrade pip && pip install --default-timeout=120 --retries=5 -r /app/requirements.txt
 
 COPY backend/ /app/
 
