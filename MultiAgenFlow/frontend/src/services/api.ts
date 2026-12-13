@@ -10,6 +10,7 @@ import type {
   AuthResponse,
   DashboardMetrics,
   DocumentItem,
+  ExecutionItem,
   FileProcessingJobItem,
   FileRecordItem,
   FileVersionItem,
@@ -24,6 +25,10 @@ import type {
   TenantSummary,
   TenantUser,
   UserProfile,
+  WorkflowGraphPayload,
+  WorkflowItem,
+  WorkflowValidationResult,
+  WorkflowVersionItem,
   Workspace,
 } from "@/types/platform";
 
@@ -372,4 +377,65 @@ export const agentsApi = {
     }),
   runs: (agentId: string) => apiRequest<AgentTestRunItem[]>(`/agents/${agentId}/runs`),
   delete: (agentId: string) => apiRequest<void>(`/agents/${agentId}`, { method: "DELETE" }),
+};
+
+export const workflowsApi = {
+  list: (projectId?: string) =>
+    apiRequest<WorkflowItem[]>(
+      projectId ? `/workflows?project_id=${encodeURIComponent(projectId)}` : "/workflows"
+    ),
+  get: (id: string) => apiRequest<WorkflowItem>(`/workflows/${id}`),
+  create: (payload: {
+    workspace_id: string;
+    project_id: string;
+    name: string;
+    slug: string;
+    description: string;
+    graph?: Partial<WorkflowGraphPayload>;
+  }) => apiRequest<WorkflowItem>("/workflows", { method: "POST", body: JSON.stringify(payload) }),
+  update: (
+    id: string,
+    payload: {
+      name?: string;
+      description?: string;
+      create_new_version?: boolean;
+      graph?: WorkflowGraphPayload;
+    }
+  ) => apiRequest<WorkflowItem>(`/workflows/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
+  validate: (id: string) =>
+    apiRequest<WorkflowValidationResult>(`/workflows/${id}/validate`, { method: "POST" }),
+  publish: (id: string) => apiRequest<WorkflowItem>(`/workflows/${id}/publish`, { method: "POST" }),
+  versions: (id: string) => apiRequest<WorkflowVersionItem[]>(`/workflows/${id}/versions`),
+  rollback: (id: string, versionNumber: number) =>
+    apiRequest<WorkflowItem>(`/workflows/${id}/rollback`, {
+      method: "POST",
+      body: JSON.stringify({ version_number: versionNumber }),
+    }),
+  execute: (
+    id: string,
+    payload: { input_payload: Record<string, unknown>; execute_async?: boolean }
+  ) =>
+    apiRequest<ExecutionItem>(`/workflows/${id}/execute`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  delete: (id: string) => apiRequest<void>(`/workflows/${id}`, { method: "DELETE" }),
+};
+
+export const executionsApi = {
+  list: (params?: { project_id?: string; workflow_id?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.workflow_id) qs.set("workflow_id", params.workflow_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiRequest<ExecutionItem[]>(`/executions${suffix}`);
+  },
+  get: (id: string) => apiRequest<ExecutionItem>(`/executions/${id}`),
+  cancel: (id: string) => apiRequest<ExecutionItem>(`/executions/${id}/cancel`, { method: "POST" }),
+  retry: (id: string) => apiRequest<ExecutionItem>(`/executions/${id}/retry`, { method: "POST" }),
+  approve: (id: string, approved: boolean, comment = "") =>
+    apiRequest<ExecutionItem>(`/executions/${id}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ approved, comment }),
+    }),
 };

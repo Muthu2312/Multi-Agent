@@ -50,6 +50,14 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch: pytest.Monke
         "agents",
         "agent_versions",
         "agent_test_runs",
+        "workflows",
+        "workflow_versions",
+        "workflow_nodes",
+        "workflow_edges",
+        "executions",
+        "execution_steps",
+        "execution_events",
+        "execution_checkpoints",
     }
     assert expected_tables.issubset(tables)
     sync_engine.dispose()

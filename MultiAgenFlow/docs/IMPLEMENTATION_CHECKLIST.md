@@ -1,7 +1,7 @@
 # Persistent Implementation Checklist
 
 Last Updated: 2026-12-10
-Current Phase: Phase 3 — Agent Management (Completed)
+Current Phase: Phase 4 — Workflow Builder (Completed)
 
 ## Architecture & Design Deliverables
 - [x] System architecture diagram (`docs/architecture/SYSTEM_ARCHITECTURE.md`)
@@ -38,9 +38,9 @@ Current Phase: Phase 3 — Agent Management (Completed)
 - [x] Independent Agent Sandbox Testing
 
 ## Phase 4: Workflow Builder
-- [ ] Visual Workflow Builder (React Flow, 20 node types, typed edges)
-- [ ] Workflow persistence, validation, cycle detection, versioning, rollback
-- [ ] LangGraph workflow compiler & backend execution engine
+- [x] Visual Workflow Builder (React Flow, 20 node types, typed edges)
+- [x] Workflow persistence, validation, cycle detection, versioning, rollback
+- [x] LangGraph workflow compiler & backend execution engine
 
 ## Phase 5: Multi-Agent Orchestration
 - [ ] Supervisor-worker, hierarchical, sequential, parallel execution

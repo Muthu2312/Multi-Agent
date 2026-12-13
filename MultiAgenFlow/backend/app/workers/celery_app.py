@@ -12,7 +12,7 @@ celery_app = Celery(
     "multiagentflow",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=["app.workers.tasks.ingestion"],
+    include=["app.workers.tasks.ingestion", "app.workers.tasks.execution"],
 )
 
 celery_app.conf.update(

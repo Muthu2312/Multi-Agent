@@ -350,3 +350,147 @@ export interface AgentTestRunItem {
   started_at: string;
   completed_at: string | null;
 }
+
+export type WorkflowNodeType =
+  | "start"
+  | "end"
+  | "agent"
+  | "supervisor"
+  | "llm"
+  | "mcp_tool"
+  | "api_request"
+  | "file_input"
+  | "document_parser"
+  | "knowledge_retrieval"
+  | "conditional_branch"
+  | "router"
+  | "parallel_execution"
+  | "merge"
+  | "loop"
+  | "human_approval"
+  | "code_execution"
+  | "data_transformation"
+  | "retry"
+  | "error_handler";
+
+export interface WorkflowNodeDTO {
+  id?: string;
+  node_key: string;
+  node_type: WorkflowNodeType;
+  label: string;
+  position_x: number;
+  position_y: number;
+  config_json: Record<string, unknown>;
+  input_mapping_json: Record<string, unknown>;
+  output_mapping_json: Record<string, unknown>;
+}
+
+export interface WorkflowEdgeDTO {
+  id?: string;
+  edge_key: string;
+  source_node_key: string;
+  target_node_key: string;
+  source_handle?: string | null;
+  target_handle?: string | null;
+  condition_expr?: string | null;
+  input_mapping_json: Record<string, unknown>;
+  label: string;
+}
+
+export interface WorkflowGraphPayload {
+  max_iterations: number;
+  timeout_seconds: number;
+  cycle_policy: "disallow" | "allow_bounded";
+  input_schema_json: Record<string, unknown>;
+  output_schema_json: Record<string, unknown>;
+  graph_metadata_json: Record<string, unknown>;
+  nodes: WorkflowNodeDTO[];
+  edges: WorkflowEdgeDTO[];
+}
+
+export interface WorkflowVersionItem extends WorkflowGraphPayload {
+  id: string;
+  workflow_id: string;
+  version_number: number;
+  status: string;
+  published_at: string | null;
+  created_at: string;
+}
+
+export interface WorkflowItem {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  description: string;
+  status: string;
+  current_version: number;
+  published_version: number | null;
+  active_version: WorkflowVersionItem | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowValidationIssue {
+  severity: "error" | "warning";
+  code: string;
+  message: string;
+  node_key?: string | null;
+  edge_key?: string | null;
+}
+
+export interface WorkflowValidationResult {
+  valid: boolean;
+  issues: WorkflowValidationIssue[];
+}
+
+export interface ExecutionStepItem {
+  id: string;
+  node_key: string;
+  node_type: string;
+  agent_id: string | null;
+  status: string;
+  iteration: number;
+  input_payload_json: Record<string, unknown>;
+  output_payload_json: Record<string, unknown>;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  duration_ms: number;
+  error_message: string | null;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface ExecutionEventItem {
+  id: string;
+  event_type: string;
+  node_key: string | null;
+  message: string;
+  payload_json: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ExecutionItem {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  project_id: string;
+  workflow_id: string;
+  workflow_version_id: string;
+  correlation_id: string;
+  status: string;
+  input_payload_json: Record<string, unknown>;
+  output_payload_json: Record<string, unknown>;
+  state_json: Record<string, unknown>;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  duration_ms: number;
+  error_message: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  steps: ExecutionStepItem[];
+  events: ExecutionEventItem[];
+}

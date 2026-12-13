@@ -11,6 +11,7 @@ from app.core.exceptions import ConflictError, NotFoundError
 from app.models.agents import Agent, AgentTestRun
 from app.models.identity import AuditLog, Project, Role, Tenant, User, UserRole, Workspace
 from app.models.knowledge import Document, FileRecord, KnowledgeBase
+from app.models.workflows import Execution, Workflow
 from app.schemas.core_platform import (
     AssignRoleRequest,
     DashboardMetricsResponse,
@@ -544,6 +545,30 @@ async def get_dashboard_metrics(
             )
         )
     ).scalar_one()
+    wf_cnt = (
+        await session.execute(
+            select(func.count(Workflow.id)).where(
+                Workflow.tenant_id == tid, Workflow.status != "disabled"
+            )
+        )
+    ).scalar_one()
+    exec_cnt = (
+        await session.execute(select(func.count(Execution.id)).where(Execution.tenant_id == tid))
+    ).scalar_one()
+    exec_ok_cnt = (
+        await session.execute(
+            select(func.count(Execution.id)).where(
+                Execution.tenant_id == tid, Execution.status == "completed"
+            )
+        )
+    ).scalar_one()
+    exec_fail_cnt = (
+        await session.execute(
+            select(func.count(Execution.id)).where(
+                Execution.tenant_id == tid, Execution.status == "failed"
+            )
+        )
+    ).scalar_one()
 
     return DashboardMetricsResponse(
         workspaces_count=int(ws_cnt),
@@ -555,7 +580,8 @@ async def get_dashboard_metrics(
         knowledge_bases_count=int(kb_cnt),
         users_count=int(user_cnt),
         agents_count=int(agent_cnt),
-        total_executions_count=int(run_cnt),
-        successful_executions_count=int(run_ok_cnt),
-        failed_executions_count=int(run_fail_cnt),
+        active_workflows_count=int(wf_cnt),
+        total_executions_count=int(run_cnt) + int(exec_cnt),
+        successful_executions_count=int(run_ok_cnt) + int(exec_ok_cnt),
+        failed_executions_count=int(run_fail_cnt) + int(exec_fail_cnt),
     )

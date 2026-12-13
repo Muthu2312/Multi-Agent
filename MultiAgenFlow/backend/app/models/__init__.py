@@ -31,6 +31,16 @@ from app.models.knowledge import (
     KnowledgeBase,
     KnowledgeBaseDocument,
 )
+from app.models.workflows import (
+    Execution,
+    ExecutionCheckpoint,
+    ExecutionEvent,
+    ExecutionStep,
+    Workflow,
+    WorkflowEdge,
+    WorkflowNode,
+    WorkflowVersion,
+)
 
 __all__ = [
     "Base",
@@ -58,4 +68,12 @@ __all__ = [
     "Agent",
     "AgentVersion",
     "AgentTestRun",
+    "Workflow",
+    "WorkflowVersion",
+    "WorkflowNode",
+    "WorkflowEdge",
+    "Execution",
+    "ExecutionStep",
+    "ExecutionEvent",
+    "ExecutionCheckpoint",
 ]

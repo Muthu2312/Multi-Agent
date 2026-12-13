@@ -74,7 +74,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/workflow-builder",
     group: "Build",
     icon: GitBranch,
-    phase: "Phase 4",
+    phase: "Phase 4 (Active)",
     description: "Node-based multi-agent workflow editor backed by LangGraph StateGraph execution.",
   },
   {
@@ -83,7 +83,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/executions",
     group: "Operations",
     icon: Activity,
-    phase: "Phase 5",
+    phase: "Phase 4/5 (Active)",
     description: "Live WebSocket/SSE monitoring, HITL approvals, retries, and cancellation.",
   },
   {
