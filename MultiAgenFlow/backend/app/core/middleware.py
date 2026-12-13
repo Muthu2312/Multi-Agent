@@ -56,7 +56,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     """Enforce sliding-window API rate limits per client IP."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if request.url.path.startswith("/api/v1/health") or request.url.path == "/metrics":
+        if (
+            request.method == "OPTIONS"
+            or request.url.path.startswith("/api/v1/health")
+            or request.url.path == "/metrics"
+        ):
             return await call_next(request)
 
         settings = get_settings()

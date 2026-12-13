@@ -132,15 +132,17 @@ def test_upstash_redis_url_normalization() -> None:
 
 
 async def test_cloudflare_worker_cors_origin_allowed(test_client: AsyncClient) -> None:
-    resp = await test_client.options(
-        "/api/v1/health/live",
-        headers={
-            "Origin": "https://multiagenflow.demo-account.workers.dev",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-    assert resp.status_code == 200
-    assert (
-        resp.headers.get("access-control-allow-origin")
-        == "https://multiagenflow.demo-account.workers.dev"
-    )
+    for origin in (
+        "https://multi-agent.mutharasansword.workers.dev",
+        "https://multiagenflow.demo-account.workers.dev",
+    ):
+        resp = await test_client.options(
+            "/api/v1/auth/register",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.headers.get("access-control-allow-origin") == origin

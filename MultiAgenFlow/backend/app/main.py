@@ -50,6 +50,8 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    app.add_middleware(RateLimitMiddleware)
+    app.add_middleware(CorrelationAndObservabilityMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -58,8 +60,6 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.add_middleware(RateLimitMiddleware)
-    app.add_middleware(CorrelationAndObservabilityMiddleware)
 
     register_exception_handlers(app)
     app.include_router(api_v1_router)

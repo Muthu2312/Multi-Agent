@@ -24,7 +24,7 @@ services:
       - key: CREDENTIALS_ENCRYPTION_KEY
         sync: false
       - key: CORS_ORIGINS
-        value: "https://multiagenflow.workers.dev,http://localhost:3000"
+        value: "https://multi-agent.mutharasansword.workers.dev,https://multiagenflow.workers.dev,http://localhost:3000"
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL
