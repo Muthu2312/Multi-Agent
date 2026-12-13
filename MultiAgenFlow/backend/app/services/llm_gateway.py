@@ -163,7 +163,7 @@ async def test_provider_connection(provider: LLMProvider) -> tuple[bool, str, li
                 )
                 resp.raise_for_status()
                 models = [m["name"].replace("models/", "") for m in resp.json().get("models", [])]
-                return True, "Connected to Google Gemini", models[:25]
+                return True, f"Connected to Google Gemini ({len(models)} models available)", models[:100]
 
             if ptype == "azure_openai":
                 api_ver = provider.settings_json.get("api_version", "2024-06-01")
@@ -181,7 +181,7 @@ async def test_provider_connection(provider: LLMProvider) -> tuple[bool, str, li
             resp = await client.get(f"{base}/models", headers=headers)
             resp.raise_for_status()
             models = [m["id"] for m in resp.json().get("data", []) if "id" in m]
-            return True, f"Connected to {ptype}", models[:25]
+            return True, f"Connected to {ptype} ({len(models)} models available)", models[:100]
 
     except httpx.HTTPStatusError as exc:
         return False, f"Upstream HTTP {exc.response.status_code}: {exc.response.text[:200]}", []

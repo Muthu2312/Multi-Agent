@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Cpu, PlugZap, Plus, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, Cpu, PlugZap, Plus, Trash2, X, XCircle } from "lucide-react";
 import {
   Badge,
   Button,
@@ -49,6 +49,7 @@ export default function ModelProvidersPage() {
   const [displayName, setDisplayName] = useState("");
   const [modelType, setModelType] = useState<"chat" | "embedding" | "rerank">("chat");
   const [ctxWindow, setCtxWindow] = useState(128000);
+  const [modelFilter, setModelFilter] = useState("");
   const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({});
 
   const createMut = useMutation({
@@ -84,18 +85,18 @@ export default function ModelProvidersPage() {
   });
 
   const addModelMut = useMutation({
-    mutationFn: ({ pid }: { pid: string }) =>
+    mutationFn: ({ pid, mName, dName }: { pid: string; mName?: string; dName?: string }) =>
       providersApi.addModel(pid, {
-        model_name: modelName.trim(),
-        display_name: displayName.trim() || modelName.trim(),
+        model_name: (mName ?? modelName).trim(),
+        display_name: (dName ?? (displayName || mName || modelName)).trim(),
         model_type: modelType,
         context_window: ctxWindow,
       }),
-    onSuccess: () => {
+    onSuccess: (m) => {
       queryClient.invalidateQueries({ queryKey: ["model-providers"] });
       setModelName("");
       setDisplayName("");
-      pushToast({ title: "Model added", variant: "success" });
+      pushToast({ title: "Model added", description: m.model_name, variant: "success" });
     },
     onError: (err) => {
       pushToast({
@@ -103,6 +104,15 @@ export default function ModelProvidersPage() {
         description: err instanceof ApiClientError ? err.message : "Error",
         variant: "error",
       });
+    },
+  });
+
+  const deleteModelMut = useMutation({
+    mutationFn: ({ pid, mid }: { pid: string; mid: string }) =>
+      providersApi.deleteModel(pid, mid),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["model-providers"] });
+      pushToast({ title: "Model removed", variant: "info" });
     },
   });
 
@@ -119,7 +129,7 @@ export default function ModelProvidersPage() {
       <div>
         <h2 className="text-lg font-semibold">Model Providers</h2>
         <p className="text-xs text-[var(--muted-foreground)]">
-          Register pluggable LLM providers, encrypt API keys at rest, test upstream connections, and configure chat/embedding models.
+          Register pluggable LLM providers, encrypt API keys at rest, discover models for your key, and configure chat/embedding models.
         </p>
       </div>
 
@@ -195,7 +205,7 @@ export default function ModelProvidersPage() {
           <CardHeader>
             <CardTitle>Configured Providers ({providersQuery.data?.length || 0})</CardTitle>
             <CardDescription>
-              Test connectivity and register models for use in Agent Builder.
+              Click &ldquo;Test / List Models&rdquo; to discover all models available for your API key, then click any model to register it.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -211,6 +221,13 @@ export default function ModelProvidersPage() {
               providersQuery.data.map((p) => {
                 const probe = testResults[p.id];
                 const isSelected = selectedProviderId === p.id;
+                const registeredNames = new Set(p.models.map((m) => m.model_name));
+                const discoveredList = (probe?.discovered_models || []).filter((m) =>
+                  modelFilter.trim()
+                    ? m.toLowerCase().includes(modelFilter.toLowerCase())
+                    : true
+                );
+
                 return (
                   <div
                     key={p.id}
@@ -249,7 +266,7 @@ export default function ModelProvidersPage() {
                           disabled={testMut.isPending}
                         >
                           <PlugZap className="h-3.5 w-3.5" />
-                          Test
+                          Test / List Models
                         </Button>
                         <Button
                           size="sm"
@@ -270,26 +287,86 @@ export default function ModelProvidersPage() {
                     </div>
 
                     {probe ? (
-                      <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 text-xs">
-                        {probe.healthy ? (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-                        ) : (
-                          <XCircle className="h-4 w-4 text-red-400 shrink-0" />
-                        )}
-                        <span className="truncate">{probe.detail}</span>
+                      <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2.5 text-xs">
+                        <div className="flex items-center gap-2">
+                          {probe.healthy ? (
+                            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                          ) : (
+                            <XCircle className="h-4 w-4 text-red-400 shrink-0" />
+                          )}
+                          <span>{probe.detail}</span>
+                        </div>
+
+                        {probe.discovered_models.length > 0 ? (
+                          <div className="space-y-2 border-t border-[var(--border)] pt-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium text-[var(--muted-foreground)]">
+                                Available Models for This API Key ({probe.discovered_models.length}) — click to add:
+                              </span>
+                              <Input
+                                className="h-7 w-48 text-xs"
+                                placeholder="Filter models..."
+                                value={modelFilter}
+                                onChange={(e) => setModelFilter(e.target.value)}
+                              />
+                            </div>
+                            <div className="max-h-44 overflow-y-auto flex flex-wrap gap-1.5">
+                              {discoveredList.map((mId) => {
+                                const alreadyAdded = registeredNames.has(mId);
+                                return (
+                                  <button
+                                    key={mId}
+                                    type="button"
+                                    disabled={alreadyAdded || addModelMut.isPending}
+                                    onClick={() =>
+                                      addModelMut.mutate({
+                                        pid: p.id,
+                                        mName: mId,
+                                        dName: mId,
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-mono transition-colors ${
+                                      alreadyAdded
+                                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300 cursor-default"
+                                        : "border-[var(--border)] bg-[var(--bg)] hover:border-blue-500/60 hover:text-blue-300 cursor-pointer"
+                                    }`}
+                                  >
+                                    <span>{mId}</span>
+                                    {alreadyAdded ? (
+                                      <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                                    ) : (
+                                      <Plus className="h-3 w-3 text-blue-400" />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
 
                     {/* Registered Models */}
                     <div className="flex flex-wrap gap-1.5">
                       {p.models.map((m) => (
-                        <Badge key={m.id} tone="neutral">
-                          {m.display_name} ({m.model_name}) · {m.model_type}
+                        <Badge key={m.id} tone="neutral" className="pr-1.5">
+                          <span>
+                            {m.display_name} ({m.model_name}) · {m.model_type}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => deleteModelMut.mutate({ pid: p.id, mid: m.id })}
+                            className="ml-1 rounded p-0.5 hover:bg-red-500/20 hover:text-red-400 cursor-pointer"
+                            title="Remove model"
+                            aria-label={`Remove ${m.model_name}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
                         </Badge>
                       ))}
                       {p.models.length === 0 ? (
                         <span className="text-xs text-[var(--muted-foreground)]">
-                          No models registered yet. Click &ldquo;+ Model&rdquo; to add one.
+                          No models registered yet. Click &ldquo;Test / List Models&rdquo; or &ldquo;+ Model&rdquo;.
                         </span>
                       ) : null}
                     </div>
@@ -303,7 +380,7 @@ export default function ModelProvidersPage() {
                         className="grid gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 sm:grid-cols-4"
                       >
                         <Input
-                          placeholder="Model ID (e.g. gpt-4.1-mini)"
+                          placeholder="Model ID (e.g. gemini-3.5-flash-lite)"
                           required
                           value={modelName}
                           onChange={(e) => setModelName(e.target.value)}

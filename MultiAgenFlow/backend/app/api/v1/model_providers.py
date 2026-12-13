@@ -286,6 +286,29 @@ async def add_model_config(
     return _to_model_resp(cfg)
 
 
+@router.delete("/{provider_id}/models/{model_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_model_config(
+    provider_id: str,
+    model_id: str,
+    current_user: CurrentUser = Depends(require_permissions("provider:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    cfg = (
+        await session.execute(
+            select(ModelConfiguration).where(
+                ModelConfiguration.id == model_id,
+                ModelConfiguration.provider_id == provider_id,
+                ModelConfiguration.tenant_id == current_user.tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if cfg is None:
+        raise NotFoundError("ModelConfiguration", model_id)
+    await session.delete(cfg)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.delete("/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_provider(
     provider_id: str,

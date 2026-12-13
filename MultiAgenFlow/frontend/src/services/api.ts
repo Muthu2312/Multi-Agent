@@ -327,6 +327,10 @@ export const providersApi = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  deleteModel: (providerId: string, modelId: string) =>
+    apiRequest<void>(`/model-providers/${providerId}/models/${modelId}`, {
+      method: "DELETE",
+    }),
   delete: (providerId: string) =>
     apiRequest<void>(`/model-providers/${providerId}`, { method: "DELETE" }),
 };
