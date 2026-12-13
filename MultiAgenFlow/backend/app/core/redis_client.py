@@ -18,12 +18,13 @@ def get_redis_client() -> aioredis.Redis:
     global _redis_client
     if _redis_client is None:
         settings = get_settings()
+        timeout = 3.0 if settings.redis_url.startswith("rediss://") else 0.3
         _redis_client = aioredis.from_url(
             settings.redis_url,
             encoding="utf-8",
             decode_responses=True,
-            socket_connect_timeout=0.2,
-            socket_timeout=0.2,
+            socket_connect_timeout=timeout,
+            socket_timeout=timeout,
         )
     return _redis_client
 

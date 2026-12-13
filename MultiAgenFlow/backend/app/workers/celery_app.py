@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ssl
+
 from celery import Celery
 
 from app.core.config import get_settings
@@ -23,6 +25,16 @@ celery_app.conf.update(
     enable_utc=True,
     task_acks_late=True,
     worker_prefetch_multiplier=1,
+    **(
+        {"broker_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED}}
+        if settings.celery_broker_url.startswith("rediss://")
+        else {}
+    ),
+    **(
+        {"redis_backend_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED}}
+        if settings.celery_result_backend.startswith("rediss://")
+        else {}
+    ),
     task_routes={
         "app.workers.tasks.ingestion.*": {"queue": "ingestion"},
         "app.workers.tasks.parsing.*": {"queue": "parsing"},

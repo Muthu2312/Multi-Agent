@@ -28,28 +28,13 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: multiagentflow-redis
-          property: connectionString
+        sync: false
       - key: CELERY_BROKER_URL
-        fromService:
-          type: keyvalue
-          name: multiagentflow-redis
-          property: connectionString
+        sync: false
       - key: CELERY_RESULT_BACKEND
-        fromService:
-          type: keyvalue
-          name: multiagentflow-redis
-          property: connectionString
-      - key: MINIO_ENDPOINT
         sync: false
-      - key: MINIO_ACCESS_KEY
+      - key: UPSTASH_BLOB_TOKEN
         sync: false
-      - key: MINIO_SECRET_KEY
-        sync: false
-      - key: MINIO_SECURE
-        value: "true"
 
   # Celery Distributed Background Worker (Ingestion, Parsing, Embedding, Execution)
   - type: worker
@@ -77,36 +62,29 @@ services:
           name: multiagentflow-api
           envVarKey: CREDENTIALS_ENCRYPTION_KEY
       - key: DATABASE_URL
-        sync: false
+        fromService:
+          type: web
+          name: multiagentflow-api
+          envVarKey: DATABASE_URL
       - key: REDIS_URL
         fromService:
-          type: keyvalue
-          name: multiagentflow-redis
-          property: connectionString
+          type: web
+          name: multiagentflow-api
+          envVarKey: REDIS_URL
       - key: CELERY_BROKER_URL
         fromService:
-          type: keyvalue
-          name: multiagentflow-redis
-          property: connectionString
+          type: web
+          name: multiagentflow-api
+          envVarKey: CELERY_BROKER_URL
       - key: CELERY_RESULT_BACKEND
         fromService:
-          type: keyvalue
-          name: multiagentflow-redis
-          property: connectionString
-      - key: MINIO_ENDPOINT
-        sync: false
-      - key: MINIO_ACCESS_KEY
-        sync: false
-      - key: MINIO_SECRET_KEY
-        sync: false
-      - key: MINIO_SECURE
-        value: "true"
+          type: web
+          name: multiagentflow-api
+          envVarKey: CELERY_RESULT_BACKEND
+      - key: UPSTASH_BLOB_TOKEN
+        fromService:
+          type: web
+          name: multiagentflow-api
+          envVarKey: UPSTASH_BLOB_TOKEN
 
-  # Managed Redis / Valkey Cache & Celery Broker
-  - type: keyvalue
-    name: multiagentflow-redis
-    plan: free
-    maxmemoryPolicy: noeviction
-    ipAllowList: []
-
-# External PostgreSQL (Neon with pgvector) is supplied via DATABASE_URL (`sync: false`).
+# External Neon PostgreSQL (DATABASE_URL), Upstash Redis (REDIS_URL / CELERY_*), and Upstash Blob (UPSTASH_BLOB_TOKEN) are supplied via env vars.

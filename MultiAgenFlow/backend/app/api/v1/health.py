@@ -32,11 +32,12 @@ async def readiness(response: Response) -> HealthResponse:
     redis_ok, redis_detail = await check_redis_health()
     minio_ok, minio_detail = check_minio_health()
 
+    storage_name = "upstash_blob" if settings.upstash_blob_token.strip() else "minio"
     services = [
         ServiceProbeStatus(name="api", healthy=True, detail="listening"),
         ServiceProbeStatus(name="database", healthy=db_ok, detail=db_detail),
         ServiceProbeStatus(name="redis", healthy=redis_ok, detail=redis_detail),
-        ServiceProbeStatus(name="minio", healthy=minio_ok, detail=minio_detail),
+        ServiceProbeStatus(name=storage_name, healthy=minio_ok, detail=minio_detail),
     ]
 
     # Database is mandatory for readiness; Redis/MinIO report degraded in isolated local dev

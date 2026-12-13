@@ -46,7 +46,8 @@ class Settings(BaseSettings):
     celery_broker_url: str = "redis://localhost:6379/1"
     celery_result_backend: str = "redis://localhost:6379/2"
 
-    # MinIO Object Storage
+    # Object Storage (Upstash Blob when UPSTASH_BLOB_TOKEN is set; MinIO fallback)
+    upstash_blob_token: str = ""
     minio_endpoint: str = "localhost:9000"
     minio_access_key: str = "minioadmin"
     minio_secret_key: str = "minioadmin_dev_secret"
@@ -81,6 +82,25 @@ class Settings(BaseSettings):
                 return v.replace("postgres://", "postgresql+asyncpg://", 1)
             if v.startswith("postgresql://"):
                 return v.replace("postgresql://", "postgresql+asyncpg://", 1)
+        return value
+
+    @field_validator("redis_url", "celery_broker_url", "celery_result_backend", mode="before")
+    @classmethod
+    def normalize_redis_url(cls, value: str) -> str:
+        if isinstance(value, str):
+            v = value.strip()
+            if ".upstash.io" in v:
+                if v.startswith("redis://"):
+                    v = v.replace("redis://", "rediss://", 1)
+                # Upstash Redis only supports DB 0
+                from urllib.parse import urlsplit, urlunsplit
+
+                parsed = urlsplit(v)
+                if parsed.path in {"", "/1", "/2"}:
+                    v = urlunsplit(
+                        (parsed.scheme, parsed.netloc, "/0", parsed.query, parsed.fragment)
+                    )
+            return v
         return value
 
     @field_validator("cors_origins", mode="before")

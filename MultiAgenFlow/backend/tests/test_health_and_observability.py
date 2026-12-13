@@ -63,3 +63,69 @@ def test_neon_database_url_normalization() -> None:
     assert "sslmode" not in clean_url
     assert "channel_binding" not in clean_url
     assert connect_args == {"ssl": "require"}
+
+
+def test_upstash_blob_storage_dispatch(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.core import minio_client
+
+    calls: list[tuple] = []
+
+    class FakeBucket:
+        def __init__(self, token: str) -> None:
+            calls.append(("init", token))
+
+        def list(self, limit: int = 1):
+            calls.append(("list", limit))
+            return []
+
+        def put(self, path: str, body: bytes, content_type: str | None = None):
+            calls.append(("put", path, body, content_type))
+
+        def get(self, path: str):
+            calls.append(("get", path))
+            return SimpleNamespace(content=b"hello upstash")
+
+        def delete(self, path: str):
+            calls.append(("delete", path))
+
+        def signed_upload_url(self, path: str, expires_in: int = 900):
+            return SimpleNamespace(url=f"https://blob.upstash.io/upload/{path}?exp={expires_in}")
+
+        def signed_read_url(self, path: str, expires_in: int = 900):
+            return SimpleNamespace(url=f"https://blob.upstash.io/read/{path}?exp={expires_in}")
+
+    monkeypatch.setattr(minio_client, "UpstashBucket", FakeBucket)
+    monkeypatch.setattr(
+        minio_client,
+        "get_settings",
+        lambda: Settings(upstash_blob_token="tok_test_upstash"),
+    )
+    monkeypatch.setattr(minio_client, "_upstash_bucket", None)
+
+    ok, detail = minio_client.check_minio_health()
+    assert ok is True
+    assert detail == "upstash_blob_ready"
+
+    minio_client.put_object_bytes(
+        bucket="ignored",
+        object_key="tenants/t1/doc.txt",
+        data=b"hello upstash",
+        content_type="text/plain",
+    )
+    assert minio_client.get_object_bytes(bucket="ignored", object_key="tenants/t1/doc.txt") == b"hello upstash"
+    assert "upload/tenants/t1/doc.txt" in minio_client.presign_put_url(bucket="ignored", object_key="tenants/t1/doc.txt")
+    assert "read/tenants/t1/doc.txt" in minio_client.presign_get_url(bucket="ignored", object_key="tenants/t1/doc.txt")
+    minio_client.delete_object(bucket="ignored", object_key="tenants/t1/doc.txt")
+    assert ("delete", "tenants/t1/doc.txt") in calls
+
+
+def test_upstash_redis_url_normalization() -> None:
+    cfg = Settings(
+        redis_url="redis://default:secret@legible-koi-228742.upstash.io:6379",
+        celery_broker_url="redis://default:secret@legible-koi-228742.upstash.io:6379/1",
+        celery_result_backend="rediss://default:secret@legible-koi-228742.upstash.io:6379/2",
+    )
+    assert cfg.redis_url == "rediss://default:secret@legible-koi-228742.upstash.io:6379/0"
+    assert cfg.celery_broker_url == "rediss://default:secret@legible-koi-228742.upstash.io:6379/0"
+    assert cfg.celery_result_backend == "rediss://default:secret@legible-koi-228742.upstash.io:6379/0"
