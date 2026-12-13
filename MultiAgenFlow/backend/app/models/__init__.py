@@ -31,6 +31,7 @@ from app.models.knowledge import (
     KnowledgeBase,
     KnowledgeBaseDocument,
 )
+from app.models.mcp import MCPServer, MCPTool, ToolExecution
 from app.models.workflows import (
     Execution,
     ExecutionCheckpoint,
@@ -76,4 +77,7 @@ __all__ = [
     "ExecutionStep",
     "ExecutionEvent",
     "ExecutionCheckpoint",
+    "MCPServer",
+    "MCPTool",
+    "ToolExecution",
 ]

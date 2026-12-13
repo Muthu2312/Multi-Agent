@@ -8,9 +8,11 @@ import type {
   APIKeyItem,
   ApiErrorPayload,
   AuthResponse,
+  BuiltinToolItem,
   DashboardMetrics,
   DocumentItem,
   ExecutionItem,
+  ExecutionReportResponse,
   FileProcessingJobItem,
   FileRecordItem,
   FileVersionItem,
@@ -18,12 +20,16 @@ import type {
   KnowledgeBaseItem,
   KnowledgeQueryResponse,
   LLMProviderItem,
+  MCPServerItem,
+  MCPServerTestResult,
+  MCPToolItem,
   ModelConfigItem,
   Project,
   ProviderTestResult,
   RoleSummary,
   TenantSummary,
   TenantUser,
+  ToolExecutionItem,
   UserProfile,
   WorkflowGraphPayload,
   WorkflowItem,
@@ -437,9 +443,115 @@ export const executionsApi = {
   get: (id: string) => apiRequest<ExecutionItem>(`/executions/${id}`),
   cancel: (id: string) => apiRequest<ExecutionItem>(`/executions/${id}/cancel`, { method: "POST" }),
   retry: (id: string) => apiRequest<ExecutionItem>(`/executions/${id}/retry`, { method: "POST" }),
+  replay: (
+    id: string,
+    payload: { allow_side_effects: boolean; override_inputs?: Record<string, unknown> }
+  ) =>
+    apiRequest<ExecutionItem>(`/executions/${id}/replay`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  report: (id: string) => apiRequest<ExecutionReportResponse>(`/executions/${id}/report`),
   approve: (id: string, approved: boolean, comment = "") =>
     apiRequest<ExecutionItem>(`/executions/${id}/approve`, {
       method: "POST",
       body: JSON.stringify({ approved, comment }),
     }),
+};
+
+export const mcpApi = {
+  listServers: (projectId?: string) =>
+    apiRequest<MCPServerItem[]>(
+      projectId ? `/mcp-servers?project_id=${encodeURIComponent(projectId)}` : "/mcp-servers"
+    ),
+  createServer: (payload: {
+    workspace_id: string;
+    project_id: string;
+    name: string;
+    slug: string;
+    description: string;
+    transport: "streamable_http" | "sse" | "stdio";
+    server_url?: string | null;
+    stdio_command?: string | null;
+    stdio_args_json?: string[];
+    auth_type: "none" | "bearer" | "api_key" | "custom_headers";
+    credentials_secret?: string;
+    allowlisted: boolean;
+    timeout_seconds: number;
+    max_retries: number;
+    requires_approval: boolean;
+  }) =>
+    apiRequest<MCPServerItem>("/mcp-servers", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateServer: (
+    serverId: string,
+    payload: {
+      name?: string;
+      description?: string;
+      server_url?: string;
+      credentials_secret?: string;
+      allowlisted?: boolean;
+      timeout_seconds?: number;
+      max_retries?: number;
+      requires_approval?: boolean;
+      is_enabled?: boolean;
+    }
+  ) =>
+    apiRequest<MCPServerItem>(`/mcp-servers/${serverId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  discoverTools: (serverId: string) =>
+    apiRequest<MCPServerTestResult>(`/mcp-servers/${serverId}/discover`, { method: "POST" }),
+  testServer: (serverId: string) =>
+    apiRequest<MCPServerTestResult>(`/mcp-servers/${serverId}/test`, { method: "POST" }),
+  deleteServer: (serverId: string) =>
+    apiRequest<void>(`/mcp-servers/${serverId}`, { method: "DELETE" }),
+  listTools: (serverId?: string) =>
+    apiRequest<MCPToolItem[]>(
+      serverId ? `/mcp-tools?server_id=${encodeURIComponent(serverId)}` : "/mcp-tools"
+    ),
+  updateTool: (
+    toolId: string,
+    payload: {
+      is_enabled?: boolean;
+      requires_approval?: boolean;
+      timeout_seconds?: number;
+      max_retries?: number;
+    }
+  ) =>
+    apiRequest<MCPToolItem>(`/mcp-tools/${toolId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  testMcpTool: (
+    toolId: string,
+    payload: { arguments: Record<string, unknown>; approval_granted: boolean }
+  ) =>
+    apiRequest<ToolExecutionItem>(`/mcp-tools/${toolId}/test`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listBuiltinTools: () => apiRequest<BuiltinToolItem[]>("/tools/builtin"),
+  testBuiltinTool: (
+    toolName: string,
+    workspaceId: string,
+    projectId: string,
+    payload: { arguments: Record<string, unknown>; approval_granted?: boolean }
+  ) =>
+    apiRequest<ToolExecutionItem>(
+      `/tools/builtin/${encodeURIComponent(toolName)}/test?workspace_id=${encodeURIComponent(
+        workspaceId
+      )}&project_id=${encodeURIComponent(projectId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ...payload, approval_granted: payload.approval_granted ?? true }),
+      }
+    ),
+  listToolExecutions: (projectId?: string) =>
+    apiRequest<ToolExecutionItem[]>(
+      projectId ? `/tool-executions?project_id=${encodeURIComponent(projectId)}` : "/tool-executions"
+    ),
 };

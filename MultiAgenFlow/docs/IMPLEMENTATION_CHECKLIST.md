@@ -1,7 +1,7 @@
 # Persistent Implementation Checklist
 
-Last Updated: 2026-12-10
-Current Phase: Phase 4 — Workflow Builder (Completed)
+Last Updated: 2026-12-13
+Current Phase: Phase 5 & 6 — Multi-Agent Orchestration + MCP Gateway & Tools (Completed)
 
 ## Architecture & Design Deliverables
 - [x] System architecture diagram (`docs/architecture/SYSTEM_ARCHITECTURE.md`)
@@ -43,15 +43,15 @@ Current Phase: Phase 4 — Workflow Builder (Completed)
 - [x] LangGraph workflow compiler & backend execution engine
 
 ## Phase 5: Multi-Agent Orchestration
-- [ ] Supervisor-worker, hierarchical, sequential, parallel execution
-- [ ] Isolated ExecutionContext & explicit context-passing rules
-- [ ] Checkpointing, retry/recovery, idempotency, cancellation, HITL approvals
-- [ ] Real-time Execution Center (WebSockets/SSE)
+- [x] Supervisor-worker, hierarchical, sequential, parallel execution
+- [x] Isolated ExecutionContext & explicit context-passing rules
+- [x] Checkpointing, retry/recovery, idempotency, cancellation, HITL approvals
+- [x] Real-time Execution Center (WebSockets/SSE), Safe Replay & History Archive
 
 ## Phase 6: MCP and Tools
-- [ ] Centralized MCP Gateway (stdio + HTTP transports, allowlists, SSRF protection)
-- [ ] MCP server registry, tool discovery, schema inspection, health checks
-- [ ] Tool Registry & audited tool execution logs
+- [x] Centralized MCP Gateway (stdio + HTTP transports, allowlists, SSRF protection)
+- [x] MCP server registry, tool discovery, schema inspection, health checks
+- [x] Tool Registry & audited tool execution logs
 
 ## Phase 7: Guardrails and Observability
 - [ ] Guardrails & Policy Engine (injection, jailbreak, PII, secrets, quotas, HITL triggers)

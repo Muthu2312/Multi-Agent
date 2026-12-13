@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.executor import execute_agent_version
 from app.core.exceptions import AppError
 from app.core.redis_client import get_redis_client
+from app.mcp.gateway import invoke_tool_through_gateway
 from app.models.agents import Agent, AgentVersion, LLMProvider, ModelConfiguration
 from app.models.knowledge import Document, DocumentChunk, FileRecord, KnowledgeBase
 from app.models.workflows import (
@@ -31,6 +32,7 @@ from app.models.workflows import (
     WorkflowVersion,
 )
 from app.observability.logging import get_logger
+from app.orchestration.supervisor import run_supervisor_orchestration
 from app.rag.retriever import query_knowledge_base
 from app.services.llm_gateway import invoke_with_fallback, validate_provider_url
 
@@ -337,6 +339,21 @@ async def _execute_node_logic(
         agent_id = cfg.get("agent_id")
         if not agent_id:
             raise AppError("MISSING_AGENT_ID", f"Node '{node.node_key}' has no agent_id.", 400)
+        worker_ids = list(cfg.get("worker_agent_ids") or [])
+        if ntype == "supervisor" and worker_ids:
+            out_dict, tokens, cost = await run_supervisor_orchestration(
+                session,
+                tenant_id=state["tenant_id"],
+                workflow_id=state["workflow_id"],
+                execution_id=state["execution_id"],
+                supervisor_agent_id=agent_id,
+                worker_agent_ids=worker_ids,
+                node_input=node_input,
+                delegation_mode=str(cfg.get("delegation_mode", "sequential")),
+                max_handoffs=int(cfg.get("max_handoffs", 5)),
+            )
+            return out_dict, tokens, cost, agent_id
+
         agent = (
             await session.execute(
                 select(Agent).where(Agent.id == agent_id, Agent.tenant_id == state["tenant_id"])
@@ -484,6 +501,14 @@ async def _execute_node_logic(
         )
 
     if ntype == "api_request":
+        if state["shared_context"].get("__replay_mode") and not state["shared_context"].get(
+            "__allow_side_effects"
+        ):
+            return {
+                "skipped_replay_side_effect": True,
+                "node_key": node.node_key,
+                "message": "External api_request skipped during safe replay (allow_side_effects=false).",
+            }, 0, 0.0, None
         url = validate_provider_url(str(_render_template(cfg.get("url", ""), state)))
         if not url:
             raise AppError("MISSING_API_URL", "API Request node requires a valid URL.", 400)
@@ -513,11 +538,40 @@ async def _execute_node_logic(
         return {**node_input, "control_node": ntype}, 0, 0.0, None
 
     if ntype == "mcp_tool":
-        # Full MCP Gateway execution lands in Phase 6; record deterministic tool invocation contract
+        if state["shared_context"].get("__replay_mode") and not state["shared_context"].get(
+            "__allow_side_effects"
+        ):
+            return {
+                "skipped_replay_side_effect": True,
+                "tool_name": cfg.get("tool_name", "unassigned"),
+                "message": "External mcp_tool skipped during safe replay (allow_side_effects=false).",
+            }, 0, 0.0, None
+        tool_name = str(cfg.get("tool_name", "")).strip()
+        if not tool_name:
+            raise AppError("MISSING_TOOL_NAME", f"MCP Tool node '{node.node_key}' requires tool_name.", 400)
+        rendered_args = _render_template(cfg.get("arguments", {}), state)
+        if not isinstance(rendered_args, dict):
+            rendered_args = {"input": rendered_args}
+        tool_exec = await invoke_tool_through_gateway(
+            session,
+            tenant_id=state["tenant_id"],
+            workspace_id=state["workspace_id"],
+            project_id=state["project_id"],
+            tool_name=tool_name,
+            arguments=rendered_args,
+            execution_id=state["execution_id"],
+            mcp_tool_id=cfg.get("mcp_tool_id"),
+            allowed_mcp_servers=cfg.get("allowed_mcp_servers"),
+            approval_granted=bool(
+                cfg.get("approval_granted")
+                or state["shared_context"].get(f"__approved_{node.node_key}")
+            ),
+        )
         return {
-            "tool_name": cfg.get("tool_name", "unassigned"),
-            "arguments": _render_template(cfg.get("arguments", {}), state),
-            "status": "mcp_gateway_pending_phase6",
+            "tool_execution_id": tool_exec.id,
+            "tool_name": tool_exec.tool_name,
+            "status": tool_exec.status,
+            "output": tool_exec.output_payload_json,
         }, 0, 0.0, None
 
     if ntype == "human_approval":

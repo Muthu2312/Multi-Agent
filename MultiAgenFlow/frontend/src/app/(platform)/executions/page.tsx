@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Check, RefreshCw, RotateCcw, StopCircle, X } from "lucide-react";
+import { Activity, Check, Download, RefreshCw, RotateCcw, RotateCw, StopCircle, X } from "lucide-react";
 import {
   Badge,
   Button,
@@ -67,6 +67,42 @@ export default function ExecutionCenterPage() {
       pushToast({ title: "Execution cancelled", variant: "info" });
     },
   });
+
+  const replayMut = useMutation({
+    mutationFn: (id: string) => executionsApi.replay(id, { allow_side_effects: false }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["executions"] });
+      setSelectedExecId(res.id);
+      pushToast({ title: `Safe replay ${res.status}`, variant: "success" });
+    },
+    onError: (err) => {
+      pushToast({
+        title: "Replay failed",
+        description: err instanceof ApiClientError ? err.message : "Error",
+        variant: "error",
+      });
+    },
+  });
+
+  const handleExportReport = async (id: string) => {
+    try {
+      const rep = await executionsApi.report(id);
+      const blob = new Blob([rep.markdown], { type: "text/markdown" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `execution-${id.slice(0, 8)}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast({ title: "Execution report downloaded", variant: "success" });
+    } catch (err) {
+      pushToast({
+        title: "Report export failed",
+        description: err instanceof ApiClientError ? err.message : "Error",
+        variant: "error",
+      });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -175,6 +211,23 @@ export default function ExecutionCenterPage() {
                       Cancel
                     </Button>
                   ) : null}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => replayMut.mutate(selected.id)}
+                    disabled={replayMut.isPending}
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                    Safe Replay
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => handleExportReport(selected.id)}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Report
+                  </Button>
                 </div>
               ) : null}
             </div>

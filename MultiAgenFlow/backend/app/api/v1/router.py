@@ -10,6 +10,7 @@ from app.api.v1.executions import router as executions_router
 from app.api.v1.files import router as files_router
 from app.api.v1.health import router as health_router
 from app.api.v1.knowledge_bases import router as kb_router
+from app.api.v1.mcp import router as mcp_router
 from app.api.v1.model_providers import router as providers_router
 from app.api.v1.workflows import router as workflows_router
 from app.api.v1.workspaces import router as workspaces_router
@@ -24,3 +25,4 @@ api_v1_router.include_router(providers_router)
 api_v1_router.include_router(agents_router)
 api_v1_router.include_router(workflows_router)
 api_v1_router.include_router(executions_router)
+api_v1_router.include_router(mcp_router)

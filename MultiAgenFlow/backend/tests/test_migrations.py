@@ -58,6 +58,9 @@ def test_alembic_upgrade_and_downgrade(tmp_path: Path, monkeypatch: pytest.Monke
         "execution_steps",
         "execution_events",
         "execution_checkpoints",
+        "mcp_servers",
+        "mcp_tools",
+        "tool_executions",
     }
     assert expected_tables.issubset(tables)
     sync_engine.dispose()

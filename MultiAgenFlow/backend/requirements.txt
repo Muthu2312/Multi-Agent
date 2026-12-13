@@ -34,9 +34,12 @@ Pillow==11.2.1
 pytesseract==0.3.13
 numpy==2.2.5
 
-# Multi-Agent Orchestration (LangGraph)
+# Multi-Agent Orchestration (LangGraph) & MCP
 langgraph==0.4.5
 langchain-core==0.3.60
+mcp==1.9.0
+sse-starlette==2.2.1
+starlette==0.46.2
 
 # Observability
 structlog==25.3.0

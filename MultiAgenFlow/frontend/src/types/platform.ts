@@ -493,4 +493,90 @@ export interface ExecutionItem {
   created_at: string;
   steps: ExecutionStepItem[];
   events: ExecutionEventItem[];
+  checkpoints?: Array<{
+    id: string;
+    step_index: number;
+    node_key: string;
+    state_snapshot_json: Record<string, unknown>;
+    created_at: string;
+  }>;
+}
+
+export interface ExecutionReportResponse {
+  execution: ExecutionItem;
+  markdown: string;
+}
+
+export interface MCPToolItem {
+  id: string;
+  mcp_server_id: string;
+  name: string;
+  description: string;
+  input_schema_json: Record<string, unknown>;
+  is_enabled: boolean;
+  requires_approval: boolean;
+  timeout_seconds: number;
+  max_retries: number;
+  created_at: string;
+}
+
+export interface MCPServerItem {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  description: string;
+  transport: "streamable_http" | "sse" | "stdio" | string;
+  server_url: string | null;
+  stdio_command: string | null;
+  stdio_args_json: string[];
+  auth_type: "none" | "bearer" | "api_key" | "custom_headers" | string;
+  has_credentials: boolean;
+  credential_hint: string;
+  allowlisted: boolean;
+  network_policy_json: Record<string, unknown>;
+  timeout_seconds: number;
+  max_retries: number;
+  requires_approval: boolean;
+  is_enabled: boolean;
+  health_status: string;
+  last_checked_at: string | null;
+  tools: MCPToolItem[];
+  created_at: string;
+}
+
+export interface MCPServerTestResult {
+  server_id: string;
+  healthy: boolean;
+  health_status: string;
+  detail: string;
+  discovered_tools_count: number;
+}
+
+export interface BuiltinToolItem {
+  name: string;
+  description: string;
+  source_type: string;
+  input_schema_json: Record<string, unknown>;
+}
+
+export interface ToolExecutionItem {
+  id: string;
+  tenant_id: string;
+  project_id: string;
+  execution_id: string | null;
+  agent_id: string | null;
+  mcp_server_id: string | null;
+  mcp_tool_id: string | null;
+  tool_name: string;
+  source_type: string;
+  correlation_id: string;
+  status: string;
+  input_arguments_json: Record<string, unknown>;
+  output_payload_json: Record<string, unknown>;
+  error_message: string | null;
+  duration_ms: number;
+  created_at: string;
 }

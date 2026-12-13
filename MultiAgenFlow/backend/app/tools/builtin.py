@@ -1,0 +1,103 @@
+"""Built-in deterministic, sandboxed tools available across agents and workflows."""
+
+from __future__ import annotations
+
+import ast
+import operator
+import re
+from typing import Any
+
+from app.core.exceptions import AppError
+
+EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
+AMOUNT_RE = re.compile(r"\$[0-9,]+(?:\.[0-9]{2})?")
+DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+PERCENT_RE = re.compile(r"\b\d+(?:\.\d+)?%")
+
+BUILTIN_TOOLS_CATALOG: list[dict[str, Any]] = [
+    {
+        "name": "calculate",
+        "description": "Safely evaluate basic arithmetic expressions (+, -, *, /, %, **).",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {"expression": {"type": "string"}},
+            "required": ["expression"],
+        },
+    },
+    {
+        "name": "extract_entities",
+        "description": "Extract emails, monetary amounts, dates, and percentages from text.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "json_query",
+        "description": "Extract a nested field from a JSON object using a dotted path.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "data": {"type": "object"},
+                "path": {"type": "string"},
+            },
+            "required": ["data", "path"],
+        },
+    },
+]
+
+_MATH_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+
+
+def _eval_math_node(node: ast.AST) -> float:
+    if isinstance(node, ast.Expression):
+        return _eval_math_node(node.body)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return -_eval_math_node(node.operand)
+    if isinstance(node, ast.BinOp) and type(node.op) in _MATH_OPS:
+        left = _eval_math_node(node.left)
+        right = _eval_math_node(node.right)
+        return float(_MATH_OPS[type(node.op)](left, right))
+    raise AppError("UNSAFE_EXPRESSION", "Only numeric arithmetic expressions are allowed.", 400)
+
+
+def execute_builtin_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if tool_name == "calculate":
+        expr = str(arguments.get("expression", "")).strip()
+        if not expr:
+            raise AppError("MISSING_ARGUMENT", "Missing 'expression' argument.", 400)
+        tree = ast.parse(expr, mode="eval")
+        return {"expression": expr, "result": _eval_math_node(tree)}
+
+    if tool_name == "extract_entities":
+        text = str(arguments.get("text", ""))
+        return {
+            "emails": sorted(set(EMAIL_RE.findall(text))),
+            "monetary_amounts": sorted(set(AMOUNT_RE.findall(text))),
+            "dates": sorted(set(DATE_RE.findall(text))),
+            "percentages": sorted(set(PERCENT_RE.findall(text))),
+        }
+
+    if tool_name == "json_query":
+        data = arguments.get("data", {})
+        path = str(arguments.get("path", ""))
+        curr: Any = data
+        for part in path.split("."):
+            if isinstance(curr, dict) and part in curr:
+                curr = curr[part]
+            else:
+                curr = None
+                break
+        return {"path": path, "value": curr}
+
+    raise AppError("UNKNOWN_BUILTIN_TOOL", f"Built-in tool '{tool_name}' not found.", 404)

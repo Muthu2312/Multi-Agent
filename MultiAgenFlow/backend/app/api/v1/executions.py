@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
@@ -20,6 +21,7 @@ from app.models.workflows import (
     ExecutionStep,
     WorkflowEdge,
 )
+from app.schemas.mcp import ExecutionReplayRequest
 from app.schemas.workflows import (
     ExecutionApprovalRequest,
     ExecutionCheckpointResponse,
@@ -266,6 +268,70 @@ async def retry_execution(
     await run_workflow_execution(session, execution_id=ex.id, resume_from_node=halted)
     await session.refresh(ex)
     return await build_execution_response(session, ex)
+
+
+@router.post("/{execution_id}/replay", response_model=ExecutionResponse)
+async def replay_execution(
+    execution_id: str,
+    payload: ExecutionReplayRequest,
+    current_user: CurrentUser = Depends(require_permissions("workflow:execute")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ExecutionResponse:
+    """Replay an execution using recorded inputs and versioned configuration with side-effect controls."""
+    src = await _get_exec_or_404(session, current_user.tenant_id, execution_id)
+    replay_exec = Execution(
+        tenant_id=src.tenant_id,
+        workspace_id=src.workspace_id,
+        project_id=src.project_id,
+        workflow_id=src.workflow_id,
+        workflow_version_id=src.workflow_version_id,
+        triggered_by_user_id=current_user.user_id,
+        correlation_id=f"replay_{uuid.uuid4().hex[:12]}",
+        status="queued",
+        input_payload_json=(
+            payload.override_inputs if payload.override_inputs is not None else src.input_payload_json
+        ),
+        state_json={
+            "shared_context": {
+                "__replay_mode": True,
+                "__allow_side_effects": payload.allow_side_effects,
+                "__replayed_from_execution_id": src.id,
+            }
+        },
+    )
+    session.add(replay_exec)
+    await session.commit()
+    await session.refresh(replay_exec)
+
+    await run_workflow_execution(session, execution_id=replay_exec.id)
+    await session.refresh(replay_exec)
+    return await build_execution_response(session, replay_exec)
+
+
+@router.get("/{execution_id}/report")
+async def download_execution_report(
+    execution_id: str,
+    current_user: CurrentUser = Depends(require_permissions("workflow:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict:
+    ex = await _get_exec_or_404(session, current_user.tenant_id, execution_id)
+    dto = await build_execution_response(session, ex)
+    lines = [
+        f"# Execution Report: {dto.id}",
+        f"- **Status**: {dto.status}",
+        f"- **Correlation ID**: {dto.correlation_id}",
+        f"- **Total Tokens**: {dto.total_tokens}",
+        f"- **Estimated Cost (USD)**: ${dto.estimated_cost_usd:.6f}",
+        f"- **Duration (ms)**: {dto.duration_ms}",
+        "",
+        "## Steps",
+    ]
+    for idx, st in enumerate(dto.steps, start=1):
+        lines.append(
+            f"{idx}. **{st.node_key}** (`{st.node_type}`) — `{st.status}` ({st.duration_ms}ms, {st.total_tokens} tokens)"
+        )
+    lines.extend(["", "## Output Payload", "```json", json.dumps(dto.output_payload_json, indent=2), "```"])
+    return {"execution": dto.model_dump(mode="json"), "markdown": "\n".join(lines)}
 
 
 @router.get("/{execution_id}/stream")

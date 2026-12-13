@@ -83,7 +83,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/executions",
     group: "Operations",
     icon: Activity,
-    phase: "Phase 4/5 (Active)",
+    phase: "Phase 5 (Active)",
     description: "Live WebSocket/SSE monitoring, HITL approvals, retries, and cancellation.",
   },
   {
@@ -110,7 +110,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/mcp-servers",
     group: "Knowledge & Tools",
     icon: Boxes,
-    phase: "Phase 6",
+    phase: "Phase 6 (Active)",
     description: "Centralized MCP Gateway connections, allowlists, transports, and health checks.",
   },
   {
@@ -119,7 +119,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/tools",
     group: "Knowledge & Tools",
     icon: Wrench,
-    phase: "Phase 6",
+    phase: "Phase 6 (Active)",
     description: "Discoverable MCP and built-in tools with JSON schemas and policy bindings.",
   },
   {
@@ -137,7 +137,7 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     href: "/history",
     group: "Operations",
     icon: History,
-    phase: "Phase 5",
+    phase: "Phase 5 (Active)",
     description: "Searchable archive of workflow runs, replays, checkpoints, and reports.",
   },
   {
