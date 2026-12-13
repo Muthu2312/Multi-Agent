@@ -37,6 +37,7 @@ class Settings(BaseSettings):
             "http://localhost",
         ]
     )
+    cors_origin_regex: str = r"^https://([a-z0-9-]+-)?multiagenflow\.[a-z0-9-]+\.workers\.dev$"
 
     # Database (PostgreSQL + pgvector in prod; SQLite supported for isolated unit tests)
     database_url: str = "sqlite+aiosqlite:///./dev_platform.db"

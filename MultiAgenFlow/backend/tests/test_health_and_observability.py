@@ -129,3 +129,18 @@ def test_upstash_redis_url_normalization() -> None:
     assert cfg.redis_url == "rediss://default:secret@legible-koi-228742.upstash.io:6379/0"
     assert cfg.celery_broker_url == "rediss://default:secret@legible-koi-228742.upstash.io:6379/0"
     assert cfg.celery_result_backend == "rediss://default:secret@legible-koi-228742.upstash.io:6379/0"
+
+
+async def test_cloudflare_worker_cors_origin_allowed(test_client: AsyncClient) -> None:
+    resp = await test_client.options(
+        "/api/v1/health/live",
+        headers={
+            "Origin": "https://multiagenflow.demo-account.workers.dev",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert resp.status_code == 200
+    assert (
+        resp.headers.get("access-control-allow-origin")
+        == "https://multiagenflow.demo-account.workers.dev"
+    )

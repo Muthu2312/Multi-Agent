@@ -19,5 +19,9 @@
   ],
   "observability": {
     "enabled": true
+  },
+  "vars": {
+    "NEXT_PUBLIC_API_URL": "https://multi-agent-cfey.onrender.com/api/v1",
+    "BACKEND_INTERNAL_URL": "https://multi-agent-cfey.onrender.com"
   }
 }
