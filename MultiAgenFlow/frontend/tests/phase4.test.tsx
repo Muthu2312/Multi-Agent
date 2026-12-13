@@ -2,9 +2,8 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import WorkflowBuilderPage, {
-  WORKFLOW_NODE_PALETTE,
-} from "@/app/(platform)/workflow-builder/page";
+import WorkflowBuilderPage from "@/app/(platform)/workflow-builder/page";
+import { WORKFLOW_NODE_PALETTE } from "@/features/workflows/node-palette";
 import ExecutionCenterPage from "@/app/(platform)/executions/page";
 import { useUIStore } from "@/stores/ui-store";
 
