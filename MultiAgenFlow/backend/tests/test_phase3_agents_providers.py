@@ -104,6 +104,58 @@ async def test_provider_encryption_ssrf_and_models(
     assert "gpt-4.1-mini" in test_conn.json()["discovered_models"]
 
 
+async def test_gemini_interactions_url_normalization_and_parsing(
+    test_client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = await _register_org(test_client, "gemini-org", "g@gemini.example")
+    hdr = {"Authorization": f"Bearer {token}"}
+
+    prov = await test_client.post(
+        "/api/v1/model-providers",
+        headers=hdr,
+        json={
+            "name": "Gemini Interactions",
+            "provider_type": "google_gemini",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+            "api_key": "AQ.TestFakeGeminiKey1234",
+        },
+    )
+    assert prov.status_code == 201
+    prov_id = prov.json()["id"]
+
+    seen_urls: list[str] = []
+
+    class FakeGeminiClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, **kwargs):
+            seen_urls.append(url)
+
+            class Resp:
+                def raise_for_status(self):
+                    return None
+
+                def json(self):
+                    return {"models": [{"name": "models/gemini-3.5-flash-lite"}]}
+
+            return Resp()
+
+    monkeypatch.setattr("app.services.llm_gateway.httpx.AsyncClient", FakeGeminiClient)
+    res = await test_client.post(f"/api/v1/model-providers/{prov_id}/test", headers=hdr)
+    assert res.status_code == 200
+    assert res.json()["healthy"] is True
+    assert seen_urls == ["https://generativelanguage.googleapis.com/v1beta/models"]
+    assert "gemini-3.5-flash-lite" in res.json()["discovered_models"]
+
+
 async def test_agent_lifecycle_versioning_and_sandbox_rag_execution(
     test_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,

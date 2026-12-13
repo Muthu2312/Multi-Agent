@@ -95,6 +95,35 @@ class LLMCallResult:
     model_name: str
 
 
+def _gemini_root_and_interactions_url(base: str) -> tuple[str, str, bool]:
+    """Normalize Gemini base URLs whether root or /v1beta/interactions was provided."""
+    cleaned = base.rstrip("/")
+    use_interactions = cleaned.endswith("/interactions")
+    root = cleaned
+    for suffix in ("/v1beta/interactions", "/v1/interactions", "/interactions", "/v1beta", "/v1"):
+        if root.endswith(suffix):
+            root = root[: -len(suffix)]
+            break
+    interactions_url = (
+        cleaned if use_interactions else f"{root}/v1beta/interactions"
+    )
+    return root, interactions_url, use_interactions
+
+
+def _extract_gemini_interactions_text(body: dict) -> str:
+    texts: list[str] = []
+    for step in body.get("steps", []):
+        if step.get("type") == "model_output":
+            for part in step.get("content", []):
+                if isinstance(part, dict) and part.get("text"):
+                    texts.append(str(part["text"]))
+    if not texts and isinstance(body.get("outputs"), list):
+        for out in body["outputs"]:
+            if isinstance(out, dict) and out.get("text"):
+                texts.append(str(out["text"]))
+    return "".join(texts)
+
+
 async def test_provider_connection(provider: LLMProvider) -> tuple[bool, str, list[str]]:
     """Test real HTTP connectivity against the configured LLM provider endpoint."""
     base = validate_provider_url(provider.base_url) or DEFAULT_PROVIDER_BASE_URLS.get(
@@ -127,7 +156,11 @@ async def test_provider_connection(provider: LLMProvider) -> tuple[bool, str, li
                 return True, "Connected to Anthropic", models[:25]
 
             if ptype == "google_gemini":
-                resp = await client.get(f"{base}/v1beta/models", params={"key": api_key})
+                root, _interactions_url, _ = _gemini_root_and_interactions_url(base)
+                resp = await client.get(
+                    f"{root}/v1beta/models",
+                    headers={"x-goog-api-key": api_key},
+                )
                 resp.raise_for_status()
                 models = [m["name"].replace("models/", "") for m in resp.json().get("models", [])]
                 return True, "Connected to Google Gemini", models[:25]
@@ -210,34 +243,68 @@ async def _call_single_model(
                 c_tok = int(usage.get("output_tokens", 0))
 
             elif ptype == "google_gemini":
+                root, interactions_url, use_interactions = _gemini_root_and_interactions_url(base)
                 sys_msgs = [m["content"] for m in messages if m["role"] == "system"]
+                sys_text = "\n\n".join(sys_msgs)
                 user_text = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
-                resp = await client.post(
-                    f"{base}/v1beta/models/{model_cfg.model_name}:generateContent",
-                    params={"key": api_key},
-                    json={
-                        "systemInstruction": {"parts": [{"text": "\n\n".join(sys_msgs)}]},
+
+                if use_interactions or provider.settings_json.get("api_mode") == "interactions":
+                    payload: dict = {
+                        "model": model_cfg.model_name,
+                        "input": user_text,
+                        "generation_config": {
+                            "temperature": temperature,
+                            "max_output_tokens": max_tokens,
+                        },
+                    }
+                    if sys_text:
+                        payload["system_instruction"] = sys_text
+                    resp = await client.post(
+                        interactions_url,
+                        headers={
+                            "x-goog-api-key": api_key,
+                            "Content-Type": "application/json",
+                        },
+                        json=payload,
+                    )
+                    resp.raise_for_status()
+                    body = resp.json()
+                    text = _extract_gemini_interactions_text(body)
+                    usage = body.get("usage", {})
+                    p_tok = int(usage.get("total_input_tokens", 0))
+                    c_tok = int(usage.get("total_output_tokens", 0))
+                else:
+                    gen_payload: dict = {
                         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
                         "generationConfig": {
                             "temperature": temperature,
                             "maxOutputTokens": max_tokens,
                         },
-                    },
-                )
-                resp.raise_for_status()
-                body = resp.json()
-                cands = body.get("candidates", [])
-                text = (
-                    "".join(
-                        p.get("text", "")
-                        for p in cands[0].get("content", {}).get("parts", [])
+                    }
+                    if sys_text:
+                        gen_payload["systemInstruction"] = {"parts": [{"text": sys_text}]}
+                    resp = await client.post(
+                        f"{root}/v1beta/models/{model_cfg.model_name}:generateContent",
+                        headers={
+                            "x-goog-api-key": api_key,
+                            "Content-Type": "application/json",
+                        },
+                        json=gen_payload,
                     )
-                    if cands
-                    else ""
-                )
-                umeta = body.get("usageMetadata", {})
-                p_tok = int(umeta.get("promptTokenCount", 0))
-                c_tok = int(umeta.get("candidatesTokenCount", 0))
+                    resp.raise_for_status()
+                    body = resp.json()
+                    cands = body.get("candidates", [])
+                    text = (
+                        "".join(
+                            p.get("text", "")
+                            for p in cands[0].get("content", {}).get("parts", [])
+                        )
+                        if cands
+                        else ""
+                    )
+                    umeta = body.get("usageMetadata", {})
+                    p_tok = int(umeta.get("promptTokenCount", 0))
+                    c_tok = int(umeta.get("candidatesTokenCount", 0))
 
             elif ptype == "ollama":
                 resp = await client.post(
