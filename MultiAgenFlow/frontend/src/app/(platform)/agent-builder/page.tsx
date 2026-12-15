@@ -6,8 +6,11 @@ import dynamic from "next/dynamic";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Background,
+  BackgroundVariant,
   Controls,
+  Handle,
   MiniMap,
+  Position,
   ReactFlow,
   addEdge,
   useEdgesState,
@@ -15,6 +18,7 @@ import {
   type Connection,
   type Edge,
   type Node,
+  type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -77,11 +81,106 @@ function toSlug(v: string) {
   return v.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+interface StudioNodeData extends Record<string, unknown> {
+  category: string;
+  title: string;
+  subtitle: string;
+  accent: string;
+  active?: boolean;
+  isCore?: boolean;
+  hasLeftHandle?: boolean;
+  hasRightHandle?: boolean;
+}
+
+const NODE_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
+  llm_model: Cpu,
+  knowledge_rag: Database,
+  files_scope: FileText,
+  agent_core: Bot,
+  tools_mcp: Wrench,
+  guardrails_policy: ShieldAlert,
+};
+
+function StudioNode({ id, data }: NodeProps<Node<StudioNodeData>>) {
+  const Icon = NODE_ICON_MAP[id] || Bot;
+  const isCore = Boolean(data.isCore);
+
+  return (
+    <div
+      className={`group relative rounded-xl border px-3.5 py-2.5 transition-all ${
+        isCore
+          ? "w-[236px] bg-blue-600 text-white border-blue-400/70 shadow-lg shadow-blue-600/20"
+          : "w-[216px] bg-[var(--surface)] text-[var(--foreground)] border-[var(--border)] shadow-sm hover:border-blue-400/60"
+      } ${data.active ? "ring-2 ring-blue-500/50 ring-offset-1 ring-offset-[var(--bg)]" : ""}`}
+    >
+      {data.hasLeftHandle !== false ? (
+        <Handle
+          type="target"
+          position={Position.Left}
+          className="!h-2 !w-2 !border-0 !bg-slate-400 dark:!bg-slate-500"
+        />
+      ) : null}
+
+      <div className="flex items-start gap-2.5">
+        <div
+          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+            isCore ? "bg-white/15 text-white" : data.accent
+          }`}
+        >
+          <Icon className="h-3.5 w-3.5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p
+            className={`text-[10px] font-semibold uppercase tracking-wider ${
+              isCore ? "text-blue-100" : "text-[var(--muted-foreground)]"
+            }`}
+          >
+            {data.category}
+          </p>
+          <p className="truncate text-xs font-semibold leading-tight mt-0.5">{data.title}</p>
+          <p
+            className={`truncate text-[11px] mt-0.5 ${
+              isCore ? "text-blue-100/90" : "text-[var(--muted-foreground)]"
+            }`}
+          >
+            {data.subtitle}
+          </p>
+        </div>
+      </div>
+
+      {data.hasRightHandle !== false ? (
+        <Handle
+          type="source"
+          position={Position.Right}
+          className="!h-2 !w-2 !border-0 !bg-slate-400 dark:!bg-slate-500"
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const STUDIO_NODE_TYPES = { studio: StudioNode };
+
+const INSPECTOR_TABS: Array<{
+  id: InspectorTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "agent_core", label: "Identity", icon: Bot },
+  { id: "llm_model", label: "Model", icon: Cpu },
+  { id: "knowledge_rag", label: "KBs", icon: Database },
+  { id: "files_scope", label: "Files", icon: FileText },
+  { id: "tools_mcp", label: "Tools", icon: Wrench },
+  { id: "guardrails_policy", label: "Policies", icon: ShieldAlert },
+  { id: "sandbox", label: "Test", icon: Play },
+];
+
 function AgentBuilderContent() {
   const searchParams = useSearchParams();
   const initialAgentId = searchParams.get("agentId");
   const queryClient = useQueryClient();
   const pushToast = useUIStore((s) => s.pushToast);
+  const theme = useUIStore((s) => s.theme);
   const { activeWorkspaceId, activeProjectId } = useProjectScope();
 
   const [agentId, setAgentId] = useState<string | null>(initialAgentId);
@@ -198,67 +297,114 @@ function AgentBuilderContent() {
   const selectedModelLabel =
     allModels.find((m) => m.id === modelConfigId)?.display_name || "Unassigned Model";
 
-  const initialNodes: Node[] = useMemo(
+  const toolCount = toolPermsText.split(",").filter((x) => x.trim()).length;
+  const mcpCount = mcpPermsText.split(",").filter((x) => x.trim()).length;
+
+  const initialNodes: Node<StudioNodeData>[] = useMemo(
     () => [
       {
         id: "llm_model",
-        position: { x: 40, y: 40 },
-        data: { label: `LLM: ${selectedModelLabel} (T=${temperature})` },
-        style: { background: "#0f172a", color: "#e2e8f0", border: "1px solid #3b82f6", borderRadius: 10, padding: 10, width: 220 },
+        type: "studio",
+        position: { x: 20, y: 20 },
+        data: {
+          category: "Model",
+          title: selectedModelLabel,
+          subtitle: `Temp ${temperature} · ${maxTokens} tok`,
+          accent: "bg-blue-500/10 text-blue-500",
+          active: activeTab === "llm_model",
+          hasLeftHandle: false,
+        },
       },
       {
         id: "knowledge_rag",
-        position: { x: 40, y: 150 },
-        data: { label: `Knowledge Bases (${selectedKbIds.length})` },
-        style: { background: "#0f172a", color: "#e2e8f0", border: "1px solid #10b981", borderRadius: 10, padding: 10, width: 220 },
+        type: "studio",
+        position: { x: 20, y: 140 },
+        data: {
+          category: "Knowledge",
+          title: `${selectedKbIds.length} Knowledge Base${selectedKbIds.length === 1 ? "" : "s"}`,
+          subtitle: selectedKbIds.length > 0 ? "RAG retrieval enabled" : "No KBs scoped",
+          accent: "bg-emerald-500/10 text-emerald-500",
+          active: activeTab === "knowledge_rag",
+          hasLeftHandle: false,
+        },
       },
       {
         id: "files_scope",
-        position: { x: 40, y: 260 },
-        data: { label: `Scoped Files (${selectedFileIds.length})` },
-        style: { background: "#0f172a", color: "#e2e8f0", border: "1px solid #0ea5e9", borderRadius: 10, padding: 10, width: 220 },
+        type: "studio",
+        position: { x: 20, y: 260 },
+        data: {
+          category: "Files",
+          title: `${selectedFileIds.length} Scoped File${selectedFileIds.length === 1 ? "" : "s"}`,
+          subtitle: selectedFileIds.length > 0 ? "Direct file access" : "No files attached",
+          accent: "bg-sky-500/10 text-sky-500",
+          active: activeTab === "files_scope",
+          hasLeftHandle: false,
+        },
       },
       {
         id: "agent_core",
-        position: { x: 340, y: 150 },
-        data: { label: `${name} [${agentType}]` },
-        style: { background: "#1d4ed8", color: "#ffffff", border: "2px solid #93c5fd", borderRadius: 12, padding: 14, width: 240, fontWeight: 600 },
+        type: "studio",
+        position: { x: 310, y: 136 },
+        data: {
+          category: "Agent Core",
+          title: name || "Untitled Agent",
+          subtitle: `Type: ${agentType}`,
+          accent: "bg-blue-500/20 text-white",
+          isCore: true,
+          active: activeTab === "agent_core",
+        },
       },
       {
         id: "tools_mcp",
-        position: { x: 660, y: 80 },
+        type: "studio",
+        position: { x: 615, y: 76 },
         data: {
-          label: `Tools (${toolPermsText.split(",").filter((x) => x.trim()).length}) & MCP (${mcpPermsText.split(",").filter((x) => x.trim()).length})`,
+          category: "Tools & MCP",
+          title: `${toolCount} Tool${toolCount === 1 ? "" : "s"} · ${mcpCount} MCP`,
+          subtitle: toolCount + mcpCount > 0 ? "Capabilities active" : "No tools granted",
+          accent: "bg-purple-500/10 text-purple-500",
+          active: activeTab === "tools_mcp",
+          hasRightHandle: false,
         },
-        style: { background: "#0f172a", color: "#e2e8f0", border: "1px solid #a855f7", borderRadius: 10, padding: 10, width: 220 },
       },
       {
         id: "guardrails_policy",
-        position: { x: 660, y: 220 },
-        data: { label: `Guardrails & HITL (${humanApproval ? "Approval Req" : "Auto"})` },
-        style: { background: "#0f172a", color: "#e2e8f0", border: "1px solid #f59e0b", borderRadius: 10, padding: 10, width: 220 },
+        type: "studio",
+        position: { x: 615, y: 204 },
+        data: {
+          category: "Guardrails",
+          title: humanApproval ? "Human Approval Req" : "Autonomous Policy",
+          subtitle: [injectionCheck ? "Injection" : null, piiRedaction ? "PII" : null].filter(Boolean).join(" · ") || "Standard",
+          accent: "bg-amber-500/10 text-amber-500",
+          active: activeTab === "guardrails_policy",
+          hasRightHandle: false,
+        },
       },
     ],
     [
       selectedModelLabel,
       temperature,
+      maxTokens,
       selectedKbIds.length,
       selectedFileIds.length,
       name,
       agentType,
-      toolPermsText,
-      mcpPermsText,
+      toolCount,
+      mcpCount,
       humanApproval,
+      injectionCheck,
+      piiRedaction,
+      activeTab,
     ]
   );
 
   const initialEdges: Edge[] = useMemo(
     () => [
-      { id: "e-llm", source: "llm_model", target: "agent_core", animated: true },
-      { id: "e-kb", source: "knowledge_rag", target: "agent_core", animated: true },
-      { id: "e-files", source: "files_scope", target: "agent_core" },
-      { id: "e-tools", source: "agent_core", target: "tools_mcp", animated: true },
-      { id: "e-guard", source: "agent_core", target: "guardrails_policy" },
+      { id: "e-llm", source: "llm_model", target: "agent_core", type: "default", animated: true, style: { stroke: "#3b82f6", strokeWidth: 2 } },
+      { id: "e-kb", source: "knowledge_rag", target: "agent_core", type: "default", animated: true, style: { stroke: "#10b981", strokeWidth: 2 } },
+      { id: "e-files", source: "files_scope", target: "agent_core", type: "default", style: { stroke: "#0ea5e9", strokeWidth: 2 } },
+      { id: "e-tools", source: "agent_core", target: "tools_mcp", type: "default", animated: true, style: { stroke: "#a855f7", strokeWidth: 2 } },
+      { id: "e-guard", source: "agent_core", target: "guardrails_policy", type: "default", style: { stroke: "#f59e0b", strokeWidth: 2 } },
     ],
     []
   );
@@ -391,27 +537,31 @@ function AgentBuilderContent() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-3 lg:h-full lg:min-h-0">
       {/* Top Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Visual Agent Builder</h2>
-          <p className="text-xs text-[var(--muted-foreground)]">
-            Configure agent architecture visually via React Flow, edit prompts & JSON schemas, and test before publishing.
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-semibold tracking-tight">Visual Agent Builder</h2>
+            {agentQuery.data ? (
+              <Badge tone={agentQuery.data.status === "published" ? "success" : "warning"}>
+                v{agentQuery.data.current_version} · {agentQuery.data.status}
+              </Badge>
+            ) : (
+              <Badge tone="neutral">Draft</Badge>
+            )}
+          </div>
+          <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
+            Click any node on the architecture graph to configure its prompts, models, knowledge, tools, and policies.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {agentQuery.data ? (
-            <Badge tone={agentQuery.data.status === "published" ? "success" : "warning"}>
-              v{agentQuery.data.current_version} · {agentQuery.data.status}
-            </Badge>
-          ) : null}
           <Button size="sm" variant="secondary" onClick={() => saveMut.mutate()} disabled={saveMut.isPending}>
             <Save className="h-3.5 w-3.5" />
             {saveMut.isPending ? "Saving..." : "Save Draft"}
           </Button>
           <Button size="sm" variant="secondary" onClick={() => testMut.mutate()} disabled={testMut.isPending}>
-            <Play className="h-3.5 w-3.5 text-sky-400" />
+            <Play className="h-3.5 w-3.5 text-sky-500" />
             {testMut.isPending ? "Running..." : "Test Sandbox"}
           </Button>
           {agentId ? (
@@ -424,60 +574,82 @@ function AgentBuilderContent() {
       </div>
 
       {/* Main Split: React Flow Canvas + Configuration Panel */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-7 overflow-hidden">
-          <div className="h-[460px] w-full bg-[#070b14]">
+      <div className="grid gap-3 lg:grid-cols-12 lg:flex-1 lg:min-h-0">
+        <Card className="lg:col-span-7 relative overflow-hidden h-[460px] lg:h-full lg:min-h-0">
+          <div className="pointer-events-none absolute left-3.5 top-3.5 z-10 flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)]/90 px-2.5 py-1 text-[11px] font-medium text-[var(--muted-foreground)] shadow-sm backdrop-blur">
+            <span className="h-2 w-2 rounded-full bg-blue-500" />
+            <span>{name || "Untitled Agent"}</span>
+            <span className="opacity-50">·</span>
+            <span>Click a node to inspect</span>
+          </div>
+
+          <div className="h-full w-full bg-[var(--bg)]">
             <ReactFlow
+              colorMode={theme}
               nodes={nodes}
               edges={edges}
+              nodeTypes={STUDIO_NODE_TYPES}
+              defaultEdgeOptions={{ type: "default" }}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={(params: Connection) => setEdges((eds) => addEdge(params, eds))}
               onNodeClick={(_evt, node) => setActiveTab(node.id as InspectorTab)}
               fitView
+              fitViewOptions={{ padding: 0.2 }}
+              proOptions={{ hideAttribution: true }}
             >
-              <Background />
-              <Controls />
-              <MiniMap />
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={20}
+                size={1}
+                color={theme === "dark" ? "#334155" : "#cbd5e1"}
+              />
+              <Controls showInteractive={false} />
+              <MiniMap
+                pannable
+                zoomable
+                style={{ width: 124, height: 78 }}
+                nodeColor={(n) => (n.id === "agent_core" ? "#2563eb" : theme === "dark" ? "#334155" : "#94a3b8")}
+                maskColor={theme === "dark" ? "rgba(9, 13, 22, 0.7)" : "rgba(241, 245, 249, 0.7)"}
+              />
             </ReactFlow>
           </div>
         </Card>
 
         {/* Right Side Configuration Panel */}
-        <Card className="lg:col-span-5 flex flex-col">
-          <CardHeader className="pb-2">
-            <div className="flex flex-wrap gap-1">
-              {[
-                { id: "agent_core", label: "Identity", icon: Bot },
-                { id: "llm_model", label: "Model", icon: Cpu },
-                { id: "knowledge_rag", label: "KBs", icon: Database },
-                { id: "files_scope", label: "Files", icon: FileText },
-                { id: "tools_mcp", label: "Tools", icon: Wrench },
-                { id: "guardrails_policy", label: "Policies", icon: ShieldAlert },
-                { id: "sandbox", label: "Test", icon: Play },
-              ].map((t) => {
+        <Card className="lg:col-span-5 flex flex-col overflow-hidden lg:h-full lg:min-h-0">
+          <div className="border-b border-[var(--border)] bg-[var(--surface)] p-2">
+            <div className="grid grid-cols-7 gap-1 rounded-lg bg-[var(--surface-muted)] p-1">
+              {INSPECTOR_TABS.map((t) => {
                 const Icon = t.icon;
+                const isActive = activeTab === t.id;
                 return (
-                  <Button
+                  <button
                     key={t.id}
-                    size="sm"
-                    variant={activeTab === t.id ? "primary" : "ghost"}
-                    onClick={() => setActiveTab(t.id as InspectorTab)}
+                    type="button"
+                    onClick={() => setActiveTab(t.id)}
+                    className={`flex flex-col items-center justify-center gap-0.5 rounded-md py-1.5 px-1 text-[10px] font-medium leading-tight transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-blue-600 text-white shadow-sm"
+                        : "text-[var(--muted-foreground)] hover:bg-[var(--surface)] hover:text-[var(--foreground)]"
+                    }`}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    {t.label}
-                  </Button>
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate max-w-full">{t.label}</span>
+                  </button>
                 );
               })}
             </div>
-          </CardHeader>
+          </div>
 
-          <CardContent className="flex-1 overflow-y-auto space-y-3 text-xs max-h-[410px]">
+          <CardContent className="studio-scroll flex-1 overflow-y-auto p-4 space-y-4 text-xs">
             {activeTab === "agent_core" ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="mb-1 block font-medium">Agent Name</label>
+              <div className="space-y-3.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2">
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--muted-foreground)]">
+                      Agent Name
+                    </label>
                     <Input
                       value={name}
                       onChange={(e) => {
@@ -487,11 +659,13 @@ function AgentBuilderContent() {
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block font-medium">Agent Type</label>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--muted-foreground)]">
+                      Agent Type
+                    </label>
                     <select
                       value={agentType}
                       onChange={(e) => setAgentType(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 text-xs"
+                      className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 text-xs text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       {AGENT_TYPES.map((t) => (
                         <option key={t} value={t}>
@@ -502,30 +676,52 @@ function AgentBuilderContent() {
                   </div>
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium">Slug</label>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--muted-foreground)]">
+                    Slug
+                  </label>
                   <Input value={slug} onChange={(e) => setSlug(toSlug(e.target.value))} disabled={Boolean(agentId)} />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium">Description</label>
-                  <Input value={description} onChange={(e) => setDescription(e.target.value)} />
-                </div>
-                <div>
-                  <label className="mb-1 block font-medium">Role & Responsibilities</label>
-                  <Input
-                    value={roleResponsibilities}
-                    onChange={(e) => setRoleResponsibilities(e.target.value)}
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--muted-foreground)]">
+                    Description
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-medium">System Instructions (Monaco)</label>
-                  <div className="h-36 overflow-hidden rounded-lg border border-[var(--border)]">
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--muted-foreground)]">
+                    Role & Responsibilities
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={roleResponsibilities}
+                    onChange={(e) => setRoleResponsibilities(e.target.value)}
+                    className="w-full resize-none rounded-lg border border-[var(--border)] bg-[var(--bg)] px-3 py-2 text-xs leading-relaxed text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--muted-foreground)]">
+                    System Instructions
+                  </label>
+                  <div className="h-44 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]">
                     <MonacoEditor
-                      height="144px"
+                      height="176px"
                       defaultLanguage="markdown"
-                      theme="vs-dark"
+                      theme={theme === "dark" ? "vs-dark" : "light"}
                       value={systemInstructions}
                       onChange={(v) => setSystemInstructions(v || "")}
-                      options={{ minimap: { enabled: false }, fontSize: 12, wordWrap: "on" }}
+                      options={{
+                        minimap: { enabled: false },
+                        fontSize: 12,
+                        wordWrap: "on",
+                        lineNumbers: "off",
+                        scrollBeyondLastLine: false,
+                        padding: { top: 10, bottom: 10 },
+                      }}
                     />
                   </div>
                 </div>
@@ -715,27 +911,27 @@ function AgentBuilderContent() {
                 </div>
                 <div>
                   <label className="mb-1 block font-medium">Input JSON Schema</label>
-                  <div className="h-28 overflow-hidden rounded-lg border border-[var(--border)]">
+                  <div className="h-28 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]">
                     <MonacoEditor
                       height="112px"
                       defaultLanguage="json"
-                      theme="vs-dark"
+                      theme={theme === "dark" ? "vs-dark" : "light"}
                       value={inputSchemaText}
                       onChange={(v) => setInputSchemaText(v || "{}")}
-                      options={{ minimap: { enabled: false }, fontSize: 11 }}
+                      options={{ minimap: { enabled: false }, fontSize: 11, scrollBeyondLastLine: false }}
                     />
                   </div>
                 </div>
                 <div>
                   <label className="mb-1 block font-medium">Output JSON Schema</label>
-                  <div className="h-28 overflow-hidden rounded-lg border border-[var(--border)]">
+                  <div className="h-28 overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg)]">
                     <MonacoEditor
                       height="112px"
                       defaultLanguage="json"
-                      theme="vs-dark"
+                      theme={theme === "dark" ? "vs-dark" : "light"}
                       value={outputSchemaText}
                       onChange={(v) => setOutputSchemaText(v || "{}")}
-                      options={{ minimap: { enabled: false }, fontSize: 11 }}
+                      options={{ minimap: { enabled: false }, fontSize: 11, scrollBeyondLastLine: false }}
                     />
                   </div>
                 </div>

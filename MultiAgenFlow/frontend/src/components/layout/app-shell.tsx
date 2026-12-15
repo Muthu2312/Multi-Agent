@@ -8,10 +8,10 @@ import {
   ChevronRight,
   LogOut,
   Moon,
-  Sparkles,
   Sun,
 } from "lucide-react";
 import { PRIMARY_NAVIGATION } from "@/components/layout/navigation";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Badge, Button } from "@/components/ui/primitives";
 import { authApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth-store";
@@ -47,7 +47,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg)] text-[var(--foreground)]">
+    <div className="flex min-h-screen lg:h-screen lg:overflow-hidden bg-[var(--bg)] text-[var(--foreground)]">
       {/* Sidebar */}
       <aside
         className={cn(
@@ -55,33 +55,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           sidebarCollapsed ? "w-16" : "w-64"
         )}
       >
-        <div className="flex h-14 items-center justify-between border-b border-[var(--border)] px-3">
+        <div
+          className={cn(
+            "flex h-14 items-center border-b border-[var(--border)]",
+            sidebarCollapsed ? "justify-center gap-0.5 px-1.5" : "justify-between px-3"
+          )}
+        >
           {!sidebarCollapsed ? (
-            <Link href="/dashboard" className="flex items-center gap-2 font-semibold">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <span className="text-sm tracking-tight">MultiAgentFlow</span>
+            <Link href="/dashboard" className="flex items-center gap-2 font-semibold min-w-0">
+              <BrandLogo size="sm" />
+              <span className="truncate text-sm tracking-tight">Agentic Ai</span>
             </Link>
           ) : (
-            <span className="mx-auto flex h-7 w-7 items-center justify-center rounded-lg bg-blue-600 text-white">
-              <Sparkles className="h-4 w-4" />
-            </span>
+            <Link href="/dashboard" title="Agentic Ai">
+              <BrandLogo size="sm" />
+            </Link>
           )}
           <button
             onClick={toggleSidebar}
-            className="rounded-md p-1 text-[var(--muted-foreground)] hover:bg-[var(--surface-muted)]"
+            className="shrink-0 rounded-md p-1 text-[var(--muted-foreground)] hover:bg-[var(--surface-muted)] cursor-pointer"
             aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {sidebarCollapsed ? (
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight className="h-3.5 w-3.5" />
             ) : (
               <ChevronLeft className="h-4 w-4" />
             )}
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-4">
+        <nav className="studio-scroll flex-1 overflow-y-auto px-2 py-3 space-y-4">
           {GROUPS.map((group) => {
             const items = PRIMARY_NAVIGATION.filter((item) => item.group === group);
             return (
@@ -162,8 +165,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main Content */}
-      <div className="flex flex-1 flex-col min-w-0">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/80 px-6 backdrop-blur">
+      <div className="flex flex-1 flex-col min-w-0 min-h-0">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--surface)]/80 px-6 backdrop-blur">
           <div className="flex items-center gap-3">
             <h1 className="text-sm font-semibold">
               {PRIMARY_NAVIGATION.find((n) => n.href === pathname)?.label ||
@@ -180,7 +183,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 p-6">{children}</main>
+        <main className="studio-scroll flex-1 min-h-0 overflow-y-auto p-4 lg:p-5 flex flex-col">{children}</main>
       </div>
     </div>
   );

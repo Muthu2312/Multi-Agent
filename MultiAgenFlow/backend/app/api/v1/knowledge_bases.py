@@ -24,18 +24,18 @@ from app.security.dependencies import CurrentUser, require_permissions
 router = APIRouter(prefix="/knowledge-bases", tags=["Knowledge Bases & RAG"])
 
 
-async def _kb_doc_count(session: AsyncSession, kb_id: str) -> int:
-    val = (
+async def _kb_doc_ids(session: AsyncSession, kb_id: str) -> list[str]:
+    rows = (
         await session.execute(
-            select(func.count(KnowledgeBaseDocument.document_id)).where(
+            select(KnowledgeBaseDocument.document_id).where(
                 KnowledgeBaseDocument.knowledge_base_id == kb_id
             )
         )
-    ).scalar_one()
-    return int(val)
+    ).scalars().all()
+    return list(rows)
 
 
-def _to_kb_response(kb: KnowledgeBase, doc_count: int) -> KnowledgeBaseResponse:
+def _to_kb_response(kb: KnowledgeBase, doc_ids: list[str]) -> KnowledgeBaseResponse:
     return KnowledgeBaseResponse(
         id=kb.id,
         tenant_id=kb.tenant_id,
@@ -51,7 +51,8 @@ def _to_kb_response(kb: KnowledgeBase, doc_count: int) -> KnowledgeBaseResponse:
         similarity_threshold=kb.similarity_threshold,
         rerank_enabled=kb.rerank_enabled,
         status=kb.status,
-        document_count=doc_count,
+        document_count=len(doc_ids),
+        document_ids=doc_ids,
         created_at=kb.created_at,
         updated_at=kb.updated_at,
     )
@@ -68,18 +69,18 @@ async def list_knowledge_bases(
         stmt = stmt.where(KnowledgeBase.project_id == project_id)
     kbs = (await session.execute(stmt.order_by(KnowledgeBase.created_at.desc()))).scalars().all()
 
-    counts_rows = (
+    link_rows = (
         await session.execute(
             select(
                 KnowledgeBaseDocument.knowledge_base_id,
-                func.count(KnowledgeBaseDocument.document_id),
-            )
-            .where(KnowledgeBaseDocument.tenant_id == current_user.tenant_id)
-            .group_by(KnowledgeBaseDocument.knowledge_base_id)
+                KnowledgeBaseDocument.document_id,
+            ).where(KnowledgeBaseDocument.tenant_id == current_user.tenant_id)
         )
     ).all()
-    counts = {kbid: int(cnt) for kbid, cnt in counts_rows}
-    return [_to_kb_response(kb, counts.get(kb.id, 0)) for kb in kbs]
+    doc_ids_by_kb: dict[str, list[str]] = {}
+    for kbid, docid in link_rows:
+        doc_ids_by_kb.setdefault(kbid, []).append(docid)
+    return [_to_kb_response(kb, doc_ids_by_kb.get(kb.id, [])) for kb in kbs]
 
 
 @router.post("", response_model=KnowledgeBaseResponse, status_code=status.HTTP_201_CREATED)
@@ -129,7 +130,7 @@ async def create_knowledge_base(
     )
     await session.commit()
     await session.refresh(kb)
-    return _to_kb_response(kb, 0)
+    return _to_kb_response(kb, [])
 
 
 @router.patch("/{kb_id}", response_model=KnowledgeBaseResponse)
@@ -161,7 +162,7 @@ async def update_knowledge_base(
         kb.rerank_enabled = payload.rerank_enabled
     await session.commit()
     await session.refresh(kb)
-    return _to_kb_response(kb, await _kb_doc_count(session, kb.id))
+    return _to_kb_response(kb, await _kb_doc_ids(session, kb.id))
 
 
 @router.post("/{kb_id}/documents", response_model=KnowledgeBaseResponse)
@@ -212,7 +213,7 @@ async def attach_documents(
             )
 
     await session.commit()
-    return _to_kb_response(kb, await _kb_doc_count(session, kb.id))
+    return _to_kb_response(kb, await _kb_doc_ids(session, kb.id))
 
 
 @router.delete("/{kb_id}/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)

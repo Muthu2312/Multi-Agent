@@ -3,7 +3,8 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Lock, Sparkles } from "lucide-react";
+import { Lock } from "lucide-react";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from "@/components/ui/primitives";
 import { ApiClientError, authApi } from "@/services/api";
 import { useAuthStore } from "@/stores/auth-store";
@@ -46,10 +47,8 @@ export default function LoginPage() {
       <Card className="w-full max-w-md">
         <CardHeader>
           <div className="mb-3 flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <span className="text-base font-semibold">MultiAgentFlow</span>
+            <BrandLogo size="md" />
+            <span className="text-base font-semibold">Agentic Ai</span>
           </div>
           <CardTitle className="text-lg">Sign in to your organization</CardTitle>
           <CardDescription>

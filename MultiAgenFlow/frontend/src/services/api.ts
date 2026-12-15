@@ -296,6 +296,10 @@ export const knowledgeBasesApi = {
       method: "POST",
       body: JSON.stringify({ document_ids: documentIds }),
     }),
+  detachDocument: (kbId: string, documentId: string) =>
+    apiRequest<void>(`/knowledge-bases/${kbId}/documents/${documentId}`, {
+      method: "DELETE",
+    }),
   query: (kbId: string, payload: { query: string; top_k?: number; rerank?: boolean }) =>
     apiRequest<KnowledgeQueryResponse>(`/knowledge-bases/${kbId}/query`, {
       method: "POST",
