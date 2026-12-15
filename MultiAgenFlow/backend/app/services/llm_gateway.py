@@ -367,6 +367,16 @@ async def _call_single_model(
     except AppError:
         _record_failure(provider.id)
         raise
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status >= 500 or status == 429:
+            _record_failure(provider.id)
+        detail = exc.response.text[:300]
+        raise AppError(
+            code="LLM_UPSTREAM_ERROR",
+            message=f"Model '{model_cfg.model_name}' HTTP {status}: {detail}",
+            status_code=502,
+        ) from exc
     except Exception as exc:
         _record_failure(provider.id)
         raise AppError(
