@@ -40,6 +40,7 @@ import { useProjectScope } from "@/hooks/use-project-scope";
 import {
   agentsApi,
   ApiClientError,
+  executionsApi,
   filesApi,
   providersApi,
   workflowsApi,
@@ -146,7 +147,7 @@ export default function MultiAgentFlowPage() {
     () => [
       {
         id: "pdf_1",
-        position: { x: 20, y: 120 },
+        position: { x: 20, y: 40 },
         data: {
           label: `1. PDF Input\n${selectedFile ? selectedFile.filename : "Select or upload PDF"}`,
         },
@@ -154,7 +155,7 @@ export default function MultiAgentFlowPage() {
       },
       {
         id: "guard_1",
-        position: { x: 250, y: 120 },
+        position: { x: 250, y: 40 },
         data: {
           label: `2. First-Layer Guardrails\nMode: ${guardAction.toUpperCase()} · Injection/PII/Secrets`,
         },
@@ -162,27 +163,27 @@ export default function MultiAgentFlowPage() {
       },
       {
         id: "sum_1",
-        position: { x: 500, y: 40 },
+        position: { x: 495, y: 40 },
         data: {
           label: "3. Summarizer Agent\nCondense key takeaways",
         },
-        style: { ...nodeBoxStyle(tab === "summarizer", "#3b82f6"), width: 200 },
+        style: { ...nodeBoxStyle(tab === "summarizer", "#3b82f6"), width: 195 },
       },
       {
         id: "ext_1",
-        position: { x: 500, y: 200 },
+        position: { x: 250, y: 190 },
         data: {
           label: "4. Extractor Agent\nStructure key rows for Excel",
         },
-        style: { ...nodeBoxStyle(tab === "extractor", "#6366f1"), width: 200 },
+        style: { ...nodeBoxStyle(tab === "extractor", "#6366f1"), width: 210 },
       },
       {
         id: "excel_1",
-        position: { x: 750, y: 120 },
+        position: { x: 495, y: 190 },
         data: {
           label: `5. Tool: Export Excel\n${excelFilename || "extracted_summary.xlsx"}`,
         },
-        style: { ...nodeBoxStyle(tab === "excel", "#a855f7"), width: 205 },
+        style: { ...nodeBoxStyle(tab === "excel", "#a855f7"), width: 195 },
       },
     ],
     [selectedFile, guardAction, excelFilename, tab]
@@ -443,10 +444,23 @@ export default function MultiAgentFlowPage() {
       }
 
       if (!runNow) return null;
-      const exec = await workflowsApi.execute(wfId, {
+      let exec = await workflowsApi.execute(wfId, {
         input_payload: { file_id: effectiveFileId },
-        execute_async: false,
+        execute_async: true,
       });
+      setLastExecution(exec);
+      setTab("results");
+
+      // Poll execution until terminal status to avoid HTTP proxy 30s timeouts
+      const deadline = Date.now() + 300_000;
+      while (
+        (exec.status === "queued" || exec.status === "running") &&
+        Date.now() < deadline
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        exec = await executionsApi.get(exec.id);
+        setLastExecution(exec);
+      }
       return exec;
     },
     onSuccess: (exec) => {
@@ -494,7 +508,15 @@ export default function MultiAgentFlowPage() {
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-semibold">Multi-Agent Flow Studio</h2>
             {lastExecution ? (
-              <Badge tone={lastExecution.status === "completed" ? "success" : "danger"}>
+              <Badge
+                tone={
+                  lastExecution.status === "completed"
+                    ? "success"
+                    : lastExecution.status === "queued" || lastExecution.status === "running"
+                      ? "info"
+                      : "danger"
+                }
+              >
                 {lastExecution.status}
               </Badge>
             ) : (
@@ -580,6 +602,8 @@ export default function MultiAgentFlowPage() {
                 else if (node.id === "excel_1") setTab("excel");
               }}
               fitView
+              fitViewOptions={{ padding: 0.2 }}
+              minZoom={0.35}
             >
               <Background />
               <Controls />
@@ -835,6 +859,13 @@ export default function MultiAgentFlowPage() {
                   </p>
                 ) : (
                   <>
+                    {lastExecution.status === "queued" || lastExecution.status === "running" ? (
+                      <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-2.5 text-blue-300">
+                        Running pipeline in background ({lastExecution.steps.length} step
+                        {lastExecution.steps.length === 1 ? "" : "s"} recorded so far)...
+                      </div>
+                    ) : null}
+
                     {lastExecution.error_message ? (
                       <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-red-400">
                         {lastExecution.error_message}

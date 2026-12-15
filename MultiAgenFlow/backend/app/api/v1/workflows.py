@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import datetime, timezone
+
+import structlog
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy import delete, select
@@ -36,11 +39,13 @@ from app.schemas.workflows import (
     WorkflowVersionResponse,
 )
 from app.security.dependencies import CurrentUser, require_permissions
-from app.workers.tasks.execution import execute_workflow_task
+from app.workers.tasks.execution import _run_execution_async
 from app.workflows.engine import run_workflow_execution
 from app.workflows.validator import validate_workflow_graph
 
 router = APIRouter(prefix="/workflows", tags=["Workflows"])
+logger = structlog.get_logger(__name__)
+_BACKGROUND_EXECUTION_TASKS: set[asyncio.Task[dict[str, str]]] = set()
 
 
 async def _load_version_details(
@@ -566,10 +571,16 @@ async def execute_workflow(
     await session.refresh(ex)
 
     if payload.execute_async:
-        try:
-            execute_workflow_task.apply_async(args=[ex.id], queue="execution")
-        except Exception:
-            await run_workflow_execution(session, execution_id=ex.id)
+        task = asyncio.create_task(_run_execution_async(ex.id))
+        _BACKGROUND_EXECUTION_TASKS.add(task)
+
+        def _on_done(done_task: asyncio.Task[dict[str, str]]) -> None:
+            _BACKGROUND_EXECUTION_TASKS.discard(done_task)
+            exc = done_task.exception()
+            if exc is not None:
+                logger.error("background_workflow_execution_failed", execution_id=ex.id, error=str(exc))
+
+        task.add_done_callback(_on_done)
     else:
         await run_workflow_execution(session, execution_id=ex.id)
 

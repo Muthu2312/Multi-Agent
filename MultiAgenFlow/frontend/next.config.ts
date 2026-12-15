@@ -12,6 +12,9 @@ export default async function createNextConfig(phase: string): Promise<NextConfi
   return {
     output: "standalone",
     reactStrictMode: true,
+    experimental: {
+      proxyTimeout: 300_000,
+    },
     async rewrites() {
       return [
         {
