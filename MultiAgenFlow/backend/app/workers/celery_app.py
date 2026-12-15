@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import ssl
 
 from celery import Celery
@@ -9,6 +10,10 @@ from celery import Celery
 from app.core.config import get_settings
 
 settings = get_settings()
+# Celery reads CELERY_BROKER_URL / CELERY_RESULT_BACKEND directly from os.environ
+# with higher precedence than conf.update(), so sync normalized URLs (e.g. rediss://).
+os.environ["CELERY_BROKER_URL"] = settings.celery_broker_url
+os.environ["CELERY_RESULT_BACKEND"] = settings.celery_result_backend
 
 celery_app = Celery(
     "multiagentflow",
@@ -18,6 +23,8 @@ celery_app = Celery(
 )
 
 celery_app.conf.update(
+    broker_url=settings.celery_broker_url,
+    result_backend=settings.celery_result_backend,
     task_serializer="json",
     result_serializer="json",
     accept_content=["json"],

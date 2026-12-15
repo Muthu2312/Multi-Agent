@@ -18,6 +18,7 @@ import {
   Settings,
   ShieldAlert,
   Users,
+  Workflow,
   Wrench,
 } from "lucide-react";
 
@@ -58,6 +59,15 @@ export const PRIMARY_NAVIGATION: NavItem[] = [
     icon: Network,
     phase: "Phase 3 (Active)",
     description: "Visual React Flow studio for configuring agent models, tools, KBs, and guardrails.",
+  },
+  {
+    key: "multi-agent-flow",
+    label: "Multi-Agent Flow",
+    href: "/multi-agent-flow",
+    group: "Build",
+    icon: Workflow,
+    phase: "Phase 5/7 (Active)",
+    description: "Visual PDF -> Guardrails -> Summarizer -> Extractor -> Excel pipeline studio.",
   },
   {
     key: "agents",

@@ -11,11 +11,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("Enterprise Platform Shell", () => {
-  it("exposes all 19 required primary navigation destinations", () => {
-    expect(PRIMARY_NAVIGATION).toHaveLength(19);
+  it("exposes all 20 required primary navigation destinations", () => {
+    expect(PRIMARY_NAVIGATION).toHaveLength(20);
     const labels = PRIMARY_NAVIGATION.map((n) => n.label);
     expect(labels).toContain("Dashboard");
     expect(labels).toContain("Agent Builder");
+    expect(labels).toContain("Multi-Agent Flow");
     expect(labels).toContain("Workflow Builder");
     expect(labels).toContain("Execution Center");
     expect(labels).toContain("MCP Servers");
@@ -53,7 +54,7 @@ describe("Enterprise Platform Shell", () => {
       </AppShell>
     );
 
-    expect(screen.getByText("MultiAgentFlow")).toBeInTheDocument();
+    expect(screen.getByText("Agentic Ai")).toBeInTheDocument();
     expect(screen.getByText("Agent Builder")).toBeInTheDocument();
     expect(screen.getByText("Workflow Builder")).toBeInTheDocument();
     expect(screen.getByText("acme-corp")).toBeInTheDocument();

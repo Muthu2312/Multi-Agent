@@ -18,12 +18,16 @@ from mcp.client.streamable_http import streamablehttp_client
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError, AuthorizationError, NotFoundError
+from app.core.minio_client import build_object_key, put_object_bytes
+from app.models.knowledge import FileRecord, FileVersion
 from app.models.mcp import MCPServer, MCPTool, ToolExecution
 from app.observability.logging import get_correlation_id, get_logger
 from app.security.secrets import decrypt_secret
 from app.services.llm_gateway import validate_provider_url
 from app.tools.builtin import BUILTIN_TOOLS_CATALOG, execute_builtin_tool
+from app.tools.excel_export import build_excel_bytes
 
 logger = get_logger("mcp_gateway")
 
@@ -237,7 +241,83 @@ async def invoke_tool_through_gateway(
     if builtin_meta is not None and mcp_tool_id is None:
         try:
             _validate_tool_arguments(builtin_meta["input_schema_json"], arguments)
-            out = execute_builtin_tool(tool_name, arguments)
+            if tool_name == "export_excel":
+                import hashlib
+
+                settings = get_settings()
+                filename = str(arguments.get("filename") or "extracted_report.xlsx").strip()
+                if not filename.lower().endswith(".xlsx"):
+                    filename = f"{filename}.xlsx"
+                sheet_name = str(arguments.get("sheet_name") or "Extracted Data")
+                summary_text = str(arguments.get("summary_text") or "")
+                xlsx_bytes, rows_written, cols = build_excel_bytes(
+                    rows=arguments.get("rows", []),
+                    columns=arguments.get("columns"),
+                    sheet_name=sheet_name,
+                    summary_text=summary_text,
+                )
+                file_id = str(uuid.uuid4())
+                mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                storage_key = build_object_key(
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                    file_id=file_id,
+                    version=1,
+                    filename=filename,
+                )
+                put_object_bytes(
+                    bucket=settings.minio_default_bucket,
+                    object_key=storage_key,
+                    data=xlsx_bytes,
+                    content_type=mime,
+                )
+                sha = hashlib.sha256(xlsx_bytes).hexdigest()
+                f_rec = FileRecord(
+                    id=file_id,
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    project_id=project_id,
+                    uploaded_by_user_id=user_id,
+                    folder_path=str(arguments.get("folder_path") or "/exports"),
+                    filename=filename,
+                    original_filename=filename,
+                    mime_type=mime,
+                    file_extension="xlsx",
+                    size_bytes=len(xlsx_bytes),
+                    checksum_sha256=sha,
+                    storage_bucket=settings.minio_default_bucket,
+                    storage_key=storage_key,
+                    current_version=1,
+                    processing_status="ready",
+                    tags_json=["excel-export", "multi-agent-flow"],
+                    metadata_json={"rows_written": rows_written, "columns": cols},
+                )
+                session.add(f_rec)
+                await session.flush()
+                session.add(
+                    FileVersion(
+                        file_id=f_rec.id,
+                        tenant_id=tenant_id,
+                        version_number=1,
+                        size_bytes=len(xlsx_bytes),
+                        checksum_sha256=sha,
+                        storage_bucket=settings.minio_default_bucket,
+                        storage_key=storage_key,
+                        uploaded_by_user_id=user_id,
+                    )
+                )
+                out = {
+                    "file_id": f_rec.id,
+                    "filename": filename,
+                    "storage_key": storage_key,
+                    "sheet_name": sheet_name,
+                    "rows_written": rows_written,
+                    "columns": cols,
+                    "size_bytes": len(xlsx_bytes),
+                    "download_path": f"/api/v1/files/{f_rec.id}/download",
+                }
+            else:
+                out = execute_builtin_tool(tool_name, arguments)
             dur = int((time.perf_counter() - t0) * 1000)
             rec = ToolExecution(
                 tenant_id=tenant_id,

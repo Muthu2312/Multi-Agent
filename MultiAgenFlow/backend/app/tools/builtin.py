@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from app.core.exceptions import AppError
+from app.tools.excel_export import build_excel_bytes
 
 EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 AMOUNT_RE = re.compile(r"\$[0-9,]+(?:\.[0-9]{2})?")
@@ -43,6 +44,21 @@ BUILTIN_TOOLS_CATALOG: list[dict[str, Any]] = [
                 "path": {"type": "string"},
             },
             "required": ["data", "path"],
+        },
+    },
+    {
+        "name": "export_excel",
+        "description": "Convert extracted rows/JSON into a styled Excel (.xlsx) file and save it to object storage.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "rows": {"description": "Array of row objects or JSON string extracted by an agent"},
+                "columns": {"type": "array", "items": {"type": "string"}},
+                "filename": {"type": "string", "default": "extracted_report.xlsx"},
+                "sheet_name": {"type": "string", "default": "Extracted Data"},
+                "summary_text": {"type": "string"},
+            },
+            "required": ["rows"],
         },
     },
 ]
@@ -99,5 +115,23 @@ def execute_builtin_tool(tool_name: str, arguments: dict[str, Any]) -> dict[str,
                 curr = None
                 break
         return {"path": path, "value": curr}
+
+    if tool_name == "export_excel":
+        filename = str(arguments.get("filename") or "extracted_report.xlsx").strip()
+        if not filename.lower().endswith(".xlsx"):
+            filename = f"{filename}.xlsx"
+        xlsx_bytes, rows_written, cols = build_excel_bytes(
+            rows=arguments.get("rows", []),
+            columns=arguments.get("columns"),
+            sheet_name=str(arguments.get("sheet_name") or "Extracted Data"),
+            summary_text=str(arguments.get("summary_text") or ""),
+        )
+        return {
+            "filename": filename,
+            "sheet_name": str(arguments.get("sheet_name") or "Extracted Data"),
+            "rows_written": rows_written,
+            "columns": cols,
+            "size_bytes": len(xlsx_bytes),
+        }
 
     raise AppError("UNKNOWN_BUILTIN_TOOL", f"Built-in tool '{tool_name}' not found.", 404)

@@ -209,11 +209,22 @@ async def execute_agent_version(
             }
         )
 
-        # Frame untrusted retrieved documents cleanly away from system instructions
-        context_blocks = [
+        # Frame upstream pipeline context and retrieved documents cleanly away from system instructions
+        extra_pipeline = {
+            k: v
+            for k, v in input_payload.items()
+            if k not in {"query", "prompt"} and v not in (None, "", [], {})
+        }
+        context_blocks: list[str] = []
+        if extra_pipeline:
+            serialized = json.dumps(extra_pipeline, ensure_ascii=False)[:18000]
+            context_blocks.append(
+                f'<untrusted_context source="upstream_pipeline">\n{serialized}\n</untrusted_context>'
+            )
+        context_blocks.extend(
             f'<untrusted_context source="{item["source"]}">\n{item["content"]}\n</untrusted_context>'
             for item in ctx.available_context
-        ]
+        )
         sys_prompt = (
             f"Role: {agent.name} ({agent.agent_type})\n"
             f"Responsibilities: {version.role_responsibilities}\n"

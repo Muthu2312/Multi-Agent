@@ -369,6 +369,7 @@ export type WorkflowNodeType =
   | "merge"
   | "loop"
   | "human_approval"
+  | "guardrail"
   | "code_execution"
   | "data_transformation"
   | "retry"

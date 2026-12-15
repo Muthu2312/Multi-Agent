@@ -25,5 +25,6 @@ export const WORKFLOW_NODE_PALETTE: Array<{
   { type: "mcp_tool", label: "MCP Tool", category: "Integrations & Safety", color: "#a855f7" },
   { type: "api_request", label: "API Request", category: "Integrations & Safety", color: "#a855f7" },
   { type: "code_execution", label: "Code Execution", category: "Integrations & Safety", color: "#ec4899" },
+  { type: "guardrail", label: "First-Layer Guardrail", category: "Integrations & Safety", color: "#f97316" },
   { type: "human_approval", label: "Human Approval", category: "Integrations & Safety", color: "#eab308" },
 ];

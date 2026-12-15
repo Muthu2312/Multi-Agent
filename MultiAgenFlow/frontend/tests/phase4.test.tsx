@@ -80,11 +80,12 @@ function withProviders(ui: React.ReactNode) {
 }
 
 describe("Phase 4 Workflow Builder & Execution Center UI", () => {
-  it("exposes all 20 required workflow node types in palette", () => {
-    expect(WORKFLOW_NODE_PALETTE).toHaveLength(20);
+  it("exposes all workflow node types in palette including First-Layer Guardrail", () => {
+    expect(WORKFLOW_NODE_PALETTE).toHaveLength(21);
     useUIStore.setState({ activeWorkspaceId: "w1", activeProjectId: "p1" });
     render(withProviders(<WorkflowBuilderPage />));
-    expect(screen.getByText("Node Palette (20 Types)")).toBeInTheDocument();
+    expect(screen.getByText("Node Palette")).toBeInTheDocument();
+    expect(screen.getByText("First-Layer Guardrail")).toBeInTheDocument();
     expect(screen.getByText("Supervisor Node")).toBeInTheDocument();
     expect(screen.getByText("Human Approval")).toBeInTheDocument();
     expect(screen.getByText("Knowledge Retrieval")).toBeInTheDocument();

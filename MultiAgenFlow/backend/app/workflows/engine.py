@@ -16,8 +16,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.executor import execute_agent_version
+from app.core.config import get_settings
 from app.core.exceptions import AppError
+from app.core.minio_client import get_object_bytes
 from app.core.redis_client import get_redis_client
+from app.files.extractor import extract_content
+from app.guardrails.scanner import scan_and_sanitize_text
 from app.mcp.gateway import invoke_tool_through_gateway
 from app.models.agents import Agent, AgentVersion, LLMProvider, ModelConfiguration
 from app.models.knowledge import Document, DocumentChunk, FileRecord, KnowledgeBase
@@ -289,6 +293,12 @@ def _assemble_node_input(
     incoming_edges: list[WorkflowEdge],
     state: WorkflowGraphState,
 ) -> dict[str, Any]:
+    if node.input_mapping_json:
+        return {
+            target_k: _render_template(expr, state)
+            for target_k, expr in node.input_mapping_json.items()
+        }
+
     assembled: dict[str, Any] = dict(state["inputs"])
     assembled.update(state["shared_context"])
 
@@ -304,10 +314,6 @@ def _assemble_node_input(
                     assembled[target_k] = _render_template(source_expr, state)
         elif src_out:
             assembled.update(src_out)
-
-    if node.input_mapping_json:
-        for target_k, expr in node.input_mapping_json.items():
-            assembled[target_k] = _render_template(expr, state)
 
     return assembled
 
@@ -468,37 +474,79 @@ async def _execute_node_logic(
                 )
             )
         ).scalar_one_or_none()
-        if doc is None:
-            f_rec = (
+        if doc is not None:
+            chunks = (
                 await session.execute(
-                    select(FileRecord).where(
-                        FileRecord.id == file_id, FileRecord.tenant_id == state["tenant_id"]
-                    )
+                    select(DocumentChunk)
+                    .where(DocumentChunk.document_id == doc.id)
+                    .order_by(DocumentChunk.chunk_index.asc())
+                    .limit(40)
                 )
-            ).scalar_one_or_none()
-            if f_rec is None:
-                raise AppError("FILE_NOT_FOUND", f"Authorized file '{file_id}' not found.", 404)
-            return {"file_id": f_rec.id, "filename": f_rec.filename, "status": f_rec.processing_status}, 0, 0.0, None
-        chunks = (
+            ).scalars().all()
+            if chunks:
+                return (
+                    {
+                        "file_id": doc.file_id,
+                        "document_id": doc.id,
+                        "title": doc.title,
+                        "text": "\n".join(c.content for c in chunks),
+                        "chunk_count": doc.chunk_count,
+                    },
+                    0,
+                    0.0,
+                    None,
+                )
+
+        f_rec = (
             await session.execute(
-                select(DocumentChunk)
-                .where(DocumentChunk.document_id == doc.id)
-                .order_by(DocumentChunk.chunk_index.asc())
-                .limit(10)
+                select(FileRecord).where(
+                    FileRecord.id == file_id, FileRecord.tenant_id == state["tenant_id"]
+                )
             )
-        ).scalars().all()
+        ).scalar_one_or_none()
+        if f_rec is None:
+            raise AppError("FILE_NOT_FOUND", f"Authorized file '{file_id}' not found.", 404)
+
+        extracted_text = ""
+        try:
+            raw_bytes = get_object_bytes(
+                bucket=f_rec.storage_bucket or get_settings().minio_default_bucket,
+                object_key=f_rec.storage_key,
+            )
+            extracted = extract_content(
+                filename=f_rec.filename,
+                extension=f_rec.file_extension,
+                data=raw_bytes,
+            )
+            extracted_text = extracted.text
+        except Exception as exc:
+            logger.warning("inline_file_extract_failed", file_id=f_rec.id, error=str(exc))
+
         return (
             {
-                "file_id": doc.file_id,
-                "document_id": doc.id,
-                "title": doc.title,
-                "text": "\n".join(c.content for c in chunks),
-                "chunk_count": doc.chunk_count,
+                "file_id": f_rec.id,
+                "filename": f_rec.filename,
+                "title": f_rec.original_filename,
+                "status": f_rec.processing_status,
+                "text": extracted_text,
             },
             0,
             0.0,
             None,
         )
+
+    if ntype == "guardrail":
+        source_text = str(
+            _render_template(cfg.get("input_text", ""), state)
+            or node_input.get("clean_text")
+            or node_input.get("text")
+            or node_input.get("answer")
+            or json.dumps(node_input, ensure_ascii=False)
+        )
+        res = scan_and_sanitize_text(source_text, policy=cfg)
+        result_dict = res.to_dict()
+        result_dict["text"] = res.clean_text
+        return result_dict, 0, 0.0, None
 
     if ntype == "api_request":
         if state["shared_context"].get("__replay_mode") and not state["shared_context"].get(
@@ -552,6 +600,12 @@ async def _execute_node_logic(
         rendered_args = _render_template(cfg.get("arguments", {}), state)
         if not isinstance(rendered_args, dict):
             rendered_args = {"input": rendered_args}
+        if tool_name == "export_excel" and not rendered_args.get("rows"):
+            rendered_args["rows"] = (
+                node_input.get("rows")
+                or node_input.get("answer")
+                or node_input
+            )
         tool_exec = await invoke_tool_through_gateway(
             session,
             tenant_id=state["tenant_id"],
