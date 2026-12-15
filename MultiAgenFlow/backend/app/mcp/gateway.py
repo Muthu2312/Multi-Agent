@@ -6,7 +6,7 @@ import asyncio
 import json
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,15 @@ from app.tools.builtin import BUILTIN_TOOLS_CATALOG, execute_builtin_tool
 logger = get_logger("mcp_gateway")
 
 ALLOWED_STDIO_EXECUTABLES = {"python", "python3", "node", "npx", "uvx"}
+
+
+def _format_mcp_error(exc: BaseException) -> str:
+    """Unwrap nested AnyIO/TaskGroup ExceptionGroups into readable root error messages."""
+    sub = getattr(exc, "exceptions", None)
+    if sub:
+        parts = [_format_mcp_error(child) for child in sub]
+        return "; ".join(p for p in parts if p)
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
 
 
 def validate_mcp_server_target(
@@ -95,7 +104,7 @@ async def _with_mcp_session(server: MCPServer, coro_fn):
     if server.transport == "streamable_http":
         url = validate_provider_url(server.server_url)
         async with streamablehttp_client(
-            url, headers=headers, timeout=float(server.timeout_seconds)
+            url, headers=headers, timeout=timedelta(seconds=server.timeout_seconds)
         ) as (read_stream, write_stream, _):
             async with ClientSession(read_stream, write_stream) as mcp_session:
                 await mcp_session.initialize()
@@ -179,7 +188,7 @@ async def discover_server_tools(
         server.health_status = "unreachable"
         server.last_checked_at = datetime.now(timezone.utc)
         await session.commit()
-        return False, f"MCP connection failed: {exc}", []
+        return False, f"MCP connection failed: {_format_mcp_error(exc)}", []
 
 
 async def invoke_tool_through_gateway(
@@ -397,11 +406,12 @@ async def invoke_tool_through_gateway(
         correlation_id=corr_id,
         status="failed",
         input_arguments_json=arguments,
-        error_message=str(last_err),
+        error_message=_format_mcp_error(last_err) if last_err else "Unknown MCP error",
         duration_ms=dur,
         executed_by_user_id=user_id,
     )
     session.add(rec)
     await session.commit()
     await session.refresh(rec)
-    raise AppError("MCP_TOOL_EXECUTION_FAILED", f"MCP tool call failed: {last_err}", 502)
+    detail = _format_mcp_error(last_err) if last_err else "Unknown MCP error"
+    raise AppError("MCP_TOOL_EXECUTION_FAILED", f"MCP tool call failed: {detail}", 502)

@@ -312,3 +312,45 @@ async def test_supervisor_worker_orchestration_and_safe_replay(
     rep = await test_client.get(f"/api/v1/executions/{ex_data['id']}/report", headers=hdr)
     assert rep.status_code == 200
     assert "# Execution Report:" in rep.json()["markdown"]
+
+
+async def test_streamable_http_uses_timedelta_timeout(monkeypatch) -> None:
+    from contextlib import asynccontextmanager
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from app.mcp import gateway
+
+    captured: dict = {}
+
+    @asynccontextmanager
+    async def fake_streamable(url: str, headers=None, timeout=None):
+        captured["url"] = url
+        captured["timeout"] = timeout
+        yield ("r", "w", None)
+
+    class FakeSession:
+        def __init__(self, r, w):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def initialize(self):
+            return None
+
+    monkeypatch.setattr(gateway, "streamablehttp_client", fake_streamable)
+    monkeypatch.setattr(gateway, "ClientSession", FakeSession)
+    srv = SimpleNamespace(
+        transport="streamable_http",
+        server_url="https://mcp.deepwiki.com/mcp",
+        timeout_seconds=15,
+        auth_type="none",
+        encrypted_credentials="",
+    )
+    res = await gateway._with_mcp_session(srv, lambda _sess: gateway.asyncio.sleep(0, result="ok"))
+    assert res == "ok"
+    assert isinstance(captured["timeout"], timedelta)
+    assert captured["timeout"] == timedelta(seconds=15)
