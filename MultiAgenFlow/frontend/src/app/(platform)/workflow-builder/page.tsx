@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Background,
+  BackgroundVariant,
   Controls,
   MiniMap,
   ReactFlow,
@@ -61,13 +62,18 @@ function nodeStyle(type: WorkflowNodeType, selected: boolean) {
   const meta = WORKFLOW_NODE_PALETTE.find((n) => n.type === type);
   const borderColor = meta?.color || "#3b82f6";
   return {
-    background: "#0f172a",
-    color: "#f1f5f9",
-    border: `${selected ? "2px" : "1px"} solid ${borderColor}`,
+    background: "var(--surface)",
+    color: "var(--foreground)",
+    border: selected ? `2px solid ${borderColor}` : "1px solid var(--border)",
+    borderLeft: `4px solid ${borderColor}`,
     borderRadius: 10,
-    padding: 10,
-    width: 190,
+    padding: "10px 12px",
+    width: 196,
     fontSize: 12,
+    fontWeight: 500,
+    boxShadow: selected
+      ? `0 0 0 3px ${borderColor}33, 0 4px 12px rgb(0 0 0 / 0.08)`
+      : "0 2px 8px rgb(0 0 0 / 0.06)",
   };
 }
 
@@ -78,6 +84,7 @@ function toSlug(v: string) {
 export default function WorkflowBuilderPage() {
   const queryClient = useQueryClient();
   const pushToast = useUIStore((s) => s.pushToast);
+  const theme = useUIStore((s) => s.theme);
   const { activeWorkspaceId, activeProjectId } = useProjectScope();
 
   const [selectedWfId, setSelectedWfId] = useState<string | null>(null);
@@ -85,6 +92,7 @@ export default function WorkflowBuilderPage() {
   const [wfSlug, setWfSlug] = useState("multi-agent-compliance");
   const [maxIterations, setMaxIterations] = useState(25);
   const [cyclePolicy, setCyclePolicy] = useState<"disallow" | "allow_bounded">("disallow");
+  const [paletteSearch, setPaletteSearch] = useState("");
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([
     {
@@ -375,9 +383,9 @@ export default function WorkflowBuilderPage() {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-3 lg:h-full lg:min-h-0">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={selectedWfId || ""}
@@ -452,46 +460,77 @@ export default function WorkflowBuilderPage() {
       ) : null}
 
       {/* Main Studio Grid */}
-      <div className="grid gap-4 lg:grid-cols-12">
+      <div className="grid gap-3 lg:grid-cols-12 lg:flex-1 lg:min-h-0">
         {/* Left Node Palette (All 20 Node Types) */}
-        <Card className="lg:col-span-3 max-h-[560px] overflow-y-auto">
-          <CardHeader className="pb-2">
-            <CardTitle>Node Palette (20 Types)</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3 text-xs">
+        <Card className="lg:col-span-3 flex flex-col overflow-hidden max-h-[460px] lg:max-h-none lg:h-full lg:min-h-0">
+          <div className="border-b border-[var(--border)] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <CardTitle>Node Palette</CardTitle>
+              <Badge tone="neutral">{WORKFLOW_NODE_PALETTE.length}</Badge>
+            </div>
+            <Input
+              value={paletteSearch}
+              onChange={(e) => setPaletteSearch(e.target.value)}
+              placeholder="Filter node types..."
+              className="h-8 text-xs"
+            />
+          </div>
+          <CardContent className="studio-scroll flex-1 overflow-y-auto p-3 space-y-3 text-xs">
             {(["Control Flow", "AI & Agents", "Data & RAG", "Integrations & Safety"] as const).map(
-              (cat) => (
-                <div key={cat} className="space-y-1">
-                  <p className="font-semibold text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
-                    {cat}
-                  </p>
-                  <div className="grid grid-cols-1 gap-1">
-                    {WORKFLOW_NODE_PALETTE.filter((n) => n.category === cat).map((item) => (
-                      <button
-                        key={item.type}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("application/maf-node-type", item.type);
-                          e.dataTransfer.setData("application/maf-node-label", item.label);
-                        }}
-                        onClick={() => addNodeToCanvas(item.type, item.label)}
-                        className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-left hover:border-blue-500/50 cursor-pointer"
-                      >
-                        <span>{item.label}</span>
-                        <Plus className="h-3 w-3 text-[var(--muted-foreground)]" />
-                      </button>
-                    ))}
+              (cat) => {
+                const items = WORKFLOW_NODE_PALETTE.filter(
+                  (n) =>
+                    n.category === cat &&
+                    (!paletteSearch.trim() ||
+                      n.label.toLowerCase().includes(paletteSearch.toLowerCase()) ||
+                      n.type.toLowerCase().includes(paletteSearch.toLowerCase()))
+                );
+                if (!items.length) return null;
+                return (
+                  <div key={cat} className="space-y-1.5">
+                    <p className="font-semibold text-[10px] uppercase tracking-wider text-[var(--muted-foreground)] px-0.5">
+                      {cat}
+                    </p>
+                    <div className="grid grid-cols-1 gap-1">
+                      {items.map((item) => (
+                        <button
+                          key={item.type}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("application/maf-node-type", item.type);
+                            e.dataTransfer.setData("application/maf-node-label", item.label);
+                          }}
+                          onClick={() => addNodeToCanvas(item.type, item.label)}
+                          className="group flex items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-left transition-colors hover:border-blue-500/50 hover:bg-[var(--surface-muted)] cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: item.color }}
+                            />
+                            <span className="truncate font-medium">{item.label}</span>
+                          </span>
+                          <Plus className="h-3 w-3 shrink-0 text-[var(--muted-foreground)] group-hover:text-blue-500" />
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )
+                );
+              }
             )}
           </CardContent>
         </Card>
 
         {/* Center React Flow Canvas */}
-        <Card className="lg:col-span-5 overflow-hidden">
+        <Card className="lg:col-span-6 relative overflow-hidden h-[460px] lg:h-full lg:min-h-0">
+          <div className="pointer-events-none absolute left-3.5 top-3.5 z-10 flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)]/90 px-2.5 py-1 text-[11px] font-medium text-[var(--muted-foreground)] shadow-sm backdrop-blur">
+            <span className="h-2 w-2 rounded-full bg-blue-500" />
+            <span className="truncate max-w-[180px]">{wfName || "Untitled Workflow"}</span>
+            <span className="opacity-50">·</span>
+            <span>Drag or click to add nodes</span>
+          </div>
           <div
-            className="h-[560px] w-full bg-[#070b14]"
+            className="h-full w-full bg-[var(--bg)]"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -501,8 +540,10 @@ export default function WorkflowBuilderPage() {
             }}
           >
             <ReactFlow
+              colorMode={theme}
               nodes={nodes}
               edges={edges}
+              defaultEdgeOptions={{ type: "default", style: { strokeWidth: 2 } }}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={(params: Connection) =>
@@ -527,18 +568,30 @@ export default function WorkflowBuilderPage() {
                 setSelectedNodeId(null);
               }}
               fitView
+              fitViewOptions={{ padding: 0.25 }}
+              proOptions={{ hideAttribution: true }}
             >
-              <Background />
-              <Controls />
-              <MiniMap />
+              <Background
+                variant={BackgroundVariant.Dots}
+                gap={20}
+                size={1}
+                color={theme === "dark" ? "#334155" : "#cbd5e1"}
+              />
+              <Controls showInteractive={false} />
+              <MiniMap
+                pannable
+                zoomable
+                style={{ width: 124, height: 78 }}
+                maskColor={theme === "dark" ? "rgba(9, 13, 22, 0.7)" : "rgba(241, 245, 249, 0.7)"}
+              />
             </ReactFlow>
           </div>
         </Card>
 
         {/* Right Inspector & Runner */}
-        <Card className="lg:col-span-4 max-h-[560px] overflow-y-auto">
-          <CardHeader className="pb-2">
-            <CardTitle>
+        <Card className="lg:col-span-3 flex flex-col overflow-hidden max-h-[520px] lg:max-h-none lg:h-full lg:min-h-0">
+          <CardHeader className="border-b border-[var(--border)] p-3.5 pb-3">
+            <CardTitle className="truncate">
               {selectedNode
                 ? `Node: ${String(selectedNode.data.label)}`
                 : selectedEdge
@@ -546,7 +599,7 @@ export default function WorkflowBuilderPage() {
                 : "Workflow Execution & Settings"}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3 text-xs">
+          <CardContent className="studio-scroll flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
             {selectedNode ? (
               <>
                 <div className="flex items-center justify-between">
@@ -689,7 +742,7 @@ export default function WorkflowBuilderPage() {
                     <MonacoEditor
                       height="160px"
                       defaultLanguage="json"
-                      theme="vs-dark"
+                      theme={theme === "dark" ? "vs-dark" : "light"}
                       value={nodeConfigJson}
                       onChange={(v) => {
                         setNodeConfigJson(v || "{}");
@@ -744,7 +797,7 @@ export default function WorkflowBuilderPage() {
                     <MonacoEditor
                       height="144px"
                       defaultLanguage="json"
-                      theme="vs-dark"
+                      theme={theme === "dark" ? "vs-dark" : "light"}
                       value={edgeMappingJson}
                       onChange={(v) => {
                         setEdgeMappingJson(v || "{}");
@@ -815,10 +868,10 @@ export default function WorkflowBuilderPage() {
                     <MonacoEditor
                       height="112px"
                       defaultLanguage="json"
-                      theme="vs-dark"
+                      theme={theme === "dark" ? "vs-dark" : "light"}
                       value={execInputJson}
                       onChange={(v) => setExecInputJson(v || "{}")}
-                      options={{ minimap: { enabled: false }, fontSize: 11 }}
+                      options={{ minimap: { enabled: false }, fontSize: 11, scrollBeyondLastLine: false }}
                     />
                   </div>
                 </div>

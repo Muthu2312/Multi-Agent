@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, FileCheck2, Plus, Search, Trash2 } from "lucide-react";
+import { Database, FileCheck2, Plus, Search, Trash2, Unlink } from "lucide-react";
 import {
   Badge,
   Button,
@@ -77,6 +77,46 @@ export default function KnowledgeBasesPage() {
       });
     },
   });
+
+  const detachMut = useMutation({
+    mutationFn: (documentId: string) =>
+      knowledgeBasesApi.detachDocument(selectedKbId!, documentId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["knowledge-bases"] });
+      pushToast({
+        title: "Document detached",
+        description: "Removed from this knowledge base.",
+        variant: "info",
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: "Detach failed",
+        description: err instanceof ApiClientError ? err.message : "Error",
+        variant: "error",
+      });
+    },
+  });
+
+  const selectedKb = useMemo(
+    () => kbsQuery.data?.find((kb) => kb.id === selectedKbId) || null,
+    [kbsQuery.data, selectedKbId]
+  );
+
+  const attachedDocIdSet = useMemo(
+    () => new Set(selectedKb?.document_ids || []),
+    [selectedKb]
+  );
+
+  const attachedDocs = useMemo(
+    () => (docsQuery.data || []).filter((doc) => attachedDocIdSet.has(doc.id)),
+    [docsQuery.data, attachedDocIdSet]
+  );
+
+  const availableDocs = useMemo(
+    () => (docsQuery.data || []).filter((doc) => !attachedDocIdSet.has(doc.id)),
+    [docsQuery.data, attachedDocIdSet]
+  );
 
   const queryMut = useMutation({
     mutationFn: () =>
@@ -193,7 +233,10 @@ export default function KnowledgeBasesPage() {
                 {kbsQuery.data?.map((kb) => (
                   <div
                     key={kb.id}
-                    onClick={() => setSelectedKbId(kb.id)}
+                    onClick={() => {
+                      setSelectedKbId(kb.id);
+                      setSelectedDocIds([]);
+                    }}
                     className={`flex cursor-pointer items-center justify-between rounded-lg border p-3 ${
                       selectedKbId === kb.id
                         ? "border-blue-500/50 bg-blue-600/10"
@@ -244,10 +287,56 @@ export default function KnowledgeBasesPage() {
               />
             ) : (
               <>
+                {/* Attached Documents Section */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold flex items-center gap-1.5">
+                      <span>Attached Documents ({attachedDocs.length})</span>
+                      <Badge tone="success">{selectedKb?.name}</Badge>
+                    </p>
+                  </div>
+                  <div className="studio-scroll max-h-36 overflow-y-auto space-y-1.5 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2">
+                    {attachedDocs.length === 0 ? (
+                      <p className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
+                        No documents attached yet. Select documents below to attach them.
+                      </p>
+                    ) : (
+                      attachedDocs.map((doc) => (
+                        <div
+                          key={doc.id}
+                          className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <FileCheck2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                            <span className="truncate font-medium">{doc.title}</span>
+                          </span>
+                          <span className="flex items-center gap-2 shrink-0">
+                            <span className="text-[var(--muted-foreground)]">
+                              {doc.doc_type} · {doc.chunk_count} chunks
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-[11px] text-red-500 hover:text-red-400"
+                              disabled={detachMut.isPending}
+                              onClick={() => detachMut.mutate(doc.id)}
+                              title="Detach from knowledge base"
+                            >
+                              <Unlink className="h-3 w-3" />
+                              Detach
+                            </Button>
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
+                {/* Available Processed Documents Section */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <p className="text-xs font-semibold">
-                      Available Processed Documents ({docsQuery.data?.length || 0})
+                      Available Processed Documents ({availableDocs.length})
                     </p>
                     <Button
                       size="sm"
@@ -257,34 +346,40 @@ export default function KnowledgeBasesPage() {
                       Attach Selected ({selectedDocIds.length})
                     </Button>
                   </div>
-                  <div className="max-h-40 overflow-y-auto space-y-1.5 rounded-lg border border-[var(--border)] p-2">
-                    {docsQuery.data?.map((doc) => {
-                      const checked = selectedDocIds.includes(doc.id);
-                      return (
-                        <label
-                          key={doc.id}
-                          className="flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-xs hover:bg-[var(--surface-muted)]"
-                        >
-                          <span className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={(e) =>
-                                setSelectedDocIds((prev) =>
-                                  e.target.checked
-                                    ? [...prev, doc.id]
-                                    : prev.filter((id) => id !== doc.id)
-                                )
-                              }
-                            />
-                            <span className="font-medium">{doc.title}</span>
-                          </span>
-                          <span className="text-[var(--muted-foreground)]">
-                            {doc.doc_type} · {doc.chunk_count} chunks
-                          </span>
-                        </label>
-                      );
-                    })}
+                  <div className="studio-scroll max-h-40 overflow-y-auto space-y-1.5 rounded-lg border border-[var(--border)] p-2">
+                    {availableDocs.length === 0 ? (
+                      <p className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
+                        All processed documents in this project are already attached.
+                      </p>
+                    ) : (
+                      availableDocs.map((doc) => {
+                        const checked = selectedDocIds.includes(doc.id);
+                        return (
+                          <label
+                            key={doc.id}
+                            className="flex cursor-pointer items-center justify-between rounded px-2 py-1.5 text-xs hover:bg-[var(--surface-muted)]"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSelectedDocIds((prev) =>
+                                    e.target.checked
+                                      ? [...prev, doc.id]
+                                      : prev.filter((id) => id !== doc.id)
+                                  )
+                                }
+                              />
+                              <span className="truncate font-medium">{doc.title}</span>
+                            </span>
+                            <span className="shrink-0 text-[var(--muted-foreground)]">
+                              {doc.doc_type} · {doc.chunk_count} chunks
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
 

@@ -3,7 +3,7 @@ import { AppProviders } from "@/components/providers/app-providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MultiAgentFlow — Enterprise Multi-Agent AI Orchestration",
+  title: "Agentic Ai — Enterprise Multi-Agent AI Orchestration",
   description:
     "Enterprise multi-agent orchestration, visual workflow builder, document RAG, and MCP gateway platform.",
 };

@@ -197,6 +197,7 @@ export interface KnowledgeBaseItem {
   rerank_enabled: boolean;
   status: string;
   document_count: number;
+  document_ids?: string[];
   created_at: string;
   updated_at: string;
 }

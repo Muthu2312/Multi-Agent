@@ -230,6 +230,7 @@ class KnowledgeBaseResponse(BaseModel):
     rerank_enabled: bool
     status: str
     document_count: int = 0
+    document_ids: list[str] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
