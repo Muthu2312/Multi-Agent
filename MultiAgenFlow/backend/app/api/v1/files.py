@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from datetime import datetime, timezone
@@ -43,9 +44,10 @@ from app.schemas.core_platform import (
     PresignUploadResponse,
 )
 from app.security.dependencies import CurrentUser, require_permissions
-from app.workers.tasks.ingestion import process_file_pipeline
+from app.workers.tasks.ingestion import _execute_job_async, process_file_pipeline
 
 router = APIRouter(tags=["Files & Documents"])
+_BACKGROUND_INGESTION_TASKS: set[asyncio.Task[dict[str, str]]] = set()
 
 
 def _to_file_response(rec: FileRecord) -> FileResponse:
@@ -78,6 +80,13 @@ def _enqueue_or_dispatch_job(job_id: str) -> str | None:
         return str(task.id)
     except Exception:
         return None
+
+
+def _dispatch_in_process_background(job_id: str) -> None:
+    """Fallback async background execution so upload/reprocess APIs never block."""
+    task = asyncio.create_task(_execute_job_async(job_id))
+    _BACKGROUND_INGESTION_TASKS.add(task)
+    task.add_done_callback(_BACKGROUND_INGESTION_TASKS.discard)
 
 
 async def _verify_project_access(
@@ -210,6 +219,8 @@ async def complete_presigned_upload(
             job.celery_task_id = task_id
             await session.commit()
             await session.refresh(job)
+        else:
+            _dispatch_in_process_background(job.id)
     else:
         job = await run_processing_job(session, job_id=job.id)
 
@@ -375,8 +386,7 @@ async def upload_file_direct(
             job.celery_task_id = task_id
             await session.commit()
         else:
-            # Fallback to inline execution only if Celery broker is unreachable
-            await run_processing_job(session, job_id=job.id, raw_bytes=raw_bytes)
+            _dispatch_in_process_background(job.id)
     else:
         await run_processing_job(session, job_id=job.id, raw_bytes=raw_bytes)
 
@@ -562,7 +572,7 @@ async def reprocess_file(
             job.celery_task_id = task_id
             await session.commit()
         else:
-            job = await run_processing_job(session, job_id=job.id)
+            _dispatch_in_process_background(job.id)
     else:
         job = await run_processing_job(session, job_id=job.id)
 

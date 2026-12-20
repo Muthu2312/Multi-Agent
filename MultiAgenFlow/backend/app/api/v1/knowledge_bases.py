@@ -10,7 +10,7 @@ from app.core.database import get_db_session
 from app.core.exceptions import NotFoundError
 from app.models.identity import AuditLog, Project
 from app.models.knowledge import Document, KnowledgeBase, KnowledgeBaseDocument
-from app.rag.retriever import query_knowledge_base
+from app.rag.retriever import hybrid_retrieve, query_knowledge_base
 from app.schemas.core_platform import (
     AttachDocumentsRequest,
     KnowledgeBaseCreateRequest,
@@ -251,18 +251,30 @@ async def query_kb(
     if kb is None:
         raise NotFoundError("KnowledgeBase", kb_id)
 
-    results = await query_knowledge_base(
+    bundle = await hybrid_retrieve(
         session,
+        tenant_id=kb.tenant_id,
+        project_id=kb.project_id,
         kb=kb,
         query=payload.query,
-        top_k=payload.top_k,
-        similarity_threshold=payload.similarity_threshold,
-        rerank=payload.rerank,
+        top_k=payload.top_k if payload.top_k is not None else kb.top_k,
+        similarity_threshold=(
+            payload.similarity_threshold
+            if payload.similarity_threshold is not None
+            else kb.similarity_threshold
+        ),
+        rerank=payload.rerank if payload.rerank is not None else kb.rerank_enabled,
+        document_ids=payload.document_ids,
+        element_types=payload.element_types,
+        page_numbers=payload.page_numbers,
+        use_hybrid_rrf=payload.use_hybrid_rrf,
     )
     return KnowledgeQueryResponse(
         knowledge_base_id=kb.id,
         query=payload.query,
-        results=results,
+        results=bundle.citations,
+        retrieval_latency_ms=bundle.retrieval_latency_ms,
+        rerank_latency_ms=bundle.rerank_latency_ms,
     )
 
 

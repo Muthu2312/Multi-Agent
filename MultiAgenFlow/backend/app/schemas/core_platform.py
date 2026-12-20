@@ -258,6 +258,10 @@ class KnowledgeQueryRequest(BaseModel):
     top_k: int | None = Field(default=None, ge=1, le=50)
     similarity_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
     rerank: bool | None = None
+    document_ids: list[str] | None = None
+    element_types: list[str] | None = None
+    page_numbers: list[int] | None = None
+    use_hybrid_rrf: bool = True
 
 
 class RetrievedChunkCitation(BaseModel):
@@ -267,8 +271,14 @@ class RetrievedChunkCitation(BaseModel):
     file_id: str | None
     chunk_index: int
     content: str
+    page_number: int | None = None
+    section_title: str | None = None
+    heading_path: list[str] = Field(default_factory=list)
+    element_type: str = "text"
     vector_score: float
     lexical_score: float
+    rrf_score: float = 0.0
+    rerank_score: float = 0.0
     combined_score: float
     metadata_json: dict[str, Any]
 
@@ -277,6 +287,36 @@ class KnowledgeQueryResponse(BaseModel):
     knowledge_base_id: str
     query: str
     results: list[RetrievedChunkCitation]
+    retrieval_latency_ms: int = 0
+    rerank_latency_ms: int = 0
+
+
+class RAGQueryRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=4000)
+    project_id: str
+    knowledge_base_id: str | None = None
+    document_ids: list[str] | None = None
+    element_types: list[str] | None = None
+    page_numbers: list[int] | None = None
+    top_k: int = Field(default=5, ge=1, le=30)
+    similarity_threshold: float = Field(default=0.0, ge=0.0, le=1.0)
+    rerank: bool | None = None
+    model_id: str | None = None
+    max_context_tokens: int = Field(default=3000, ge=300, le=16000)
+
+
+class RAGQueryResponse(BaseModel):
+    query: str
+    answer: str
+    grounded: bool
+    insufficient_evidence: bool
+    model_used: str | None = None
+    provider_used: str | None = None
+    citations: list[RetrievedChunkCitation]
+    retrieval_latency_ms: int = 0
+    rerank_latency_ms: int = 0
+    generation_latency_ms: int = 0
+    total_tokens: int = 0
 
 
 class DashboardMetricsResponse(BaseModel):

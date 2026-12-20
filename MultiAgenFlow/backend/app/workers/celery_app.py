@@ -31,7 +31,11 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
     task_acks_late=True,
+    task_reject_on_worker_lost=True,
     worker_prefetch_multiplier=1,
+    worker_concurrency=max(1, int(settings.worker_concurrency)),
+    task_soft_time_limit=max(60, int(settings.docling_timeout)),
+    task_time_limit=max(90, int(settings.docling_timeout) + 60),
     **(
         {"broker_use_ssl": {"ssl_cert_reqs": ssl.CERT_REQUIRED}}
         if settings.celery_broker_url.startswith("rediss://")

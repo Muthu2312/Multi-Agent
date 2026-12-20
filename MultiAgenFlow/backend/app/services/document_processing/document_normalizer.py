@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from typing import Any
 
 from bs4 import BeautifulSoup
+from docling_core.types.doc.labels import CodeLanguageLabel
 from docling_core.types.doc import (
     DocItemLabel,
     DoclingDocument,
@@ -20,6 +21,7 @@ from docling_core.types.doc import (
     TableData,
     TableItem,
 )
+from docling_core.types.doc.labels import CodeLanguageLabel
 from docling_core.types.doc import (
     BoundingBox as DoclingBoundingBox,
 )
@@ -449,7 +451,7 @@ def build_structured_docling_document(
         elif isinstance(parsed, list):
             extra_meta["record_count"] = len(parsed)
         pretty = json.dumps(parsed, indent=2, ensure_ascii=False)
-        doc.add_code(pretty, code_language="JSON")
+        doc.add_code(pretty, code_language=CodeLanguageLabel.JSON)
         return doc, warnings, extra_meta
 
     if ext == ".html":
