@@ -141,6 +141,7 @@ class FileProcessingJobResponse(BaseModel):
     chunk_overlap: int
     error_message: str | None
     stage_history_json: list[dict[str, Any]]
+    metrics_json: dict[str, Any] = Field(default_factory=dict)
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime
@@ -173,6 +174,12 @@ class DocumentChunkResponse(BaseModel):
     chunk_index: int
     content: str
     token_estimate: int
+    page_number: int | None = None
+    section_title: str | None = None
+    heading_path_json: list[str] = Field(default_factory=list)
+    element_type: str = "text"
+    previous_chunk_id: str | None = None
+    next_chunk_id: str | None = None
     metadata_json: dict[str, Any]
 
 
@@ -187,6 +194,13 @@ class DocumentResponse(BaseModel):
     status: str
     word_count: int
     chunk_count: int
+    extraction_engine: str | None = None
+    model_version: str | None = None
+    total_pages: int = 0
+    total_elements: int = 0
+    table_count: int = 0
+    processing_duration_ms: int = 0
+    artifact_key: str | None = None
     extracted_metadata_json: dict[str, Any]
     created_at: datetime
     updated_at: datetime

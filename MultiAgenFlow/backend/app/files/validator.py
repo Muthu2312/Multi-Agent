@@ -8,6 +8,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.core.config import get_settings
 from app.core.exceptions import AppError
 
 ALLOWED_EXTENSIONS: dict[str, set[str]] = {
@@ -62,9 +63,13 @@ def sanitize_filename(raw_name: str) -> str:
 
 
 def validate_extension_and_mime(filename: str, mime_type: str, size_bytes: int) -> tuple[str, str]:
+    settings = get_settings()
+    allowed_exts = {e.lower() for e in settings.allowed_upload_extensions} & set(ALLOWED_EXTENSIONS.keys())
+    max_bytes = max(1, int(settings.max_upload_size_bytes or MAX_FILE_SIZE_BYTES))
+
     safe_name = sanitize_filename(filename)
     ext = Path(safe_name).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
+    if ext not in allowed_exts:
         raise AppError(
             code="UNSUPPORTED_FILE_TYPE",
             message=f"File extension '{ext or 'none'}' is not supported.",
@@ -72,10 +77,10 @@ def validate_extension_and_mime(filename: str, mime_type: str, size_bytes: int) 
         )
     if size_bytes <= 0:
         raise AppError(code="EMPTY_FILE", message="Uploaded file cannot be empty.", status_code=400)
-    if size_bytes > MAX_FILE_SIZE_BYTES:
+    if size_bytes > max_bytes:
         raise AppError(
             code="FILE_TOO_LARGE",
-            message=f"File exceeds maximum allowed size of {MAX_FILE_SIZE_BYTES // (1024 * 1024)} MB.",
+            message=f"File exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
             status_code=413,
         )
     norm_mime = mime_type.split(";")[0].strip().lower()

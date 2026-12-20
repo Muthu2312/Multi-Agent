@@ -139,6 +139,7 @@ class FileProcessingJob(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     stage_history_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, default=list, nullable=False
     )
+    metrics_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
@@ -168,6 +169,17 @@ class Document(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(String(40), default="processing", nullable=False)
     word_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    extraction_engine: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    total_pages: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_elements: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    table_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    processing_duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    artifact_bucket: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    artifact_key: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    doclang_artifact_key: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    markdown_artifact_key: Mapped[str | None] = mapped_column(String(600), nullable=True)
+    content_checksum: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     extracted_metadata_json: Mapped[dict[str, Any]] = mapped_column(
         JSON, default=dict, nullable=False
     )
@@ -182,6 +194,8 @@ class DocumentChunk(Base, UUIDPrimaryKeyMixin):
     __table_args__ = (
         UniqueConstraint("document_id", "chunk_index", name="uq_document_chunks_doc_idx"),
         Index("ix_document_chunks_tenant_project", "tenant_id", "project_id"),
+        Index("ix_document_chunks_doc_page", "document_id", "page_number"),
+        Index("ix_document_chunks_tenant_eltype", "tenant_id", "element_type"),
     )
 
     tenant_id: Mapped[str] = mapped_column(
@@ -196,6 +210,14 @@ class DocumentChunk(Base, UUIDPrimaryKeyMixin):
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     token_estimate: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    section_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    heading_path_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    element_type: Mapped[str] = mapped_column(String(64), default="text", nullable=False)
+    source_element_ids_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    previous_chunk_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    next_chunk_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
