@@ -177,7 +177,7 @@ async def answer_rag_query(
 
     gen_start_ns = time.perf_counter()
     llm_res = await invoke_with_fallback(
-        primary=(model, provider),
+        primary=(provider, model),
         fallback=None,
         messages=[
             {"role": "system", "content": system_prompt},

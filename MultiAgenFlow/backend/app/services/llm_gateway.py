@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import time
 from dataclasses import dataclass
@@ -63,25 +64,30 @@ class CircuitState:
 _circuit_breakers: dict[str, CircuitState] = {}
 
 
-def _check_circuit(provider_id: str) -> None:
-    state = _circuit_breakers.get(provider_id)
-    if state and state.open_until > time.time():
-        raise AppError(
-            code="PROVIDER_CIRCUIT_OPEN",
-            message="Provider circuit breaker is temporarily open due to repeated failures.",
-            status_code=503,
-        )
+def _check_circuit(circuit_key: str) -> None:
+    state = _circuit_breakers.get(circuit_key)
+    if state:
+        if state.open_until > time.time():
+            raise AppError(
+                code="PROVIDER_CIRCUIT_OPEN",
+                message="Provider circuit breaker is temporarily open due to repeated failures.",
+                status_code=503,
+            )
+        if state.open_until > 0.0:
+            # Cooldown expired: allow probe cleanly without immediately re-tripping on 1st call
+            state.open_until = 0.0
+            state.failures = 0
 
 
-def _record_success(provider_id: str) -> None:
-    _circuit_breakers.pop(provider_id, None)
+def _record_success(circuit_key: str) -> None:
+    _circuit_breakers.pop(circuit_key, None)
 
 
-def _record_failure(provider_id: str) -> None:
-    state = _circuit_breakers.setdefault(provider_id, CircuitState())
+def _record_failure(circuit_key: str) -> None:
+    state = _circuit_breakers.setdefault(circuit_key, CircuitState())
     state.failures += 1
-    if state.failures >= 3:
-        state.open_until = time.time() + 30.0
+    if state.failures >= 5:
+        state.open_until = time.time() + 15.0
 
 
 @dataclass
@@ -198,7 +204,8 @@ async def _call_single_model(
     max_tokens: int,
     timeout_seconds: int,
 ) -> LLMCallResult:
-    _check_circuit(provider.id)
+    cb_key = f"{provider.id}:{model_cfg.model_name}"
+    _check_circuit(cb_key)
     base = validate_provider_url(provider.base_url) or DEFAULT_PROVIDER_BASE_URLS.get(
         provider.provider_type, ""
     )
@@ -351,7 +358,7 @@ async def _call_single_model(
                 p_tok = int(usage.get("prompt_tokens", 0))
                 c_tok = int(usage.get("completion_tokens", 0))
 
-        _record_success(provider.id)
+        _record_success(cb_key)
         cost = (p_tok / 1000.0) * model_cfg.input_cost_per_1k + (
             c_tok / 1000.0
         ) * model_cfg.output_cost_per_1k
@@ -364,13 +371,14 @@ async def _call_single_model(
             provider_name=provider.name,
             model_name=model_cfg.model_name,
         )
-    except AppError:
-        _record_failure(provider.id)
+    except AppError as exc:
+        if exc.code != "PROVIDER_CIRCUIT_OPEN":
+            _record_failure(cb_key)
         raise
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status >= 500 or status == 429:
-            _record_failure(provider.id)
+            _record_failure(cb_key)
         detail = exc.response.text[:300]
         raise AppError(
             code="LLM_UPSTREAM_ERROR",
@@ -378,7 +386,7 @@ async def _call_single_model(
             status_code=502,
         ) from exc
     except Exception as exc:
-        _record_failure(provider.id)
+        _record_failure(cb_key)
         raise AppError(
             code="LLM_UPSTREAM_ERROR",
             message=f"Model '{model_cfg.model_name}' call failed: {exc}",
@@ -399,7 +407,8 @@ async def invoke_with_fallback(
     """Invoke primary model with retries, falling back to fallback model on error."""
     last_err: Exception | None = None
     p_prov, p_cfg = primary
-    for attempt in range(max(1, max_retries + 1)):
+    attempts = max(1, max_retries + 1)
+    for attempt in range(attempts):
         try:
             return await _call_single_model(
                 provider=p_prov,
@@ -411,6 +420,10 @@ async def invoke_with_fallback(
             )
         except Exception as exc:
             last_err = exc
+            if isinstance(exc, AppError) and exc.code == "PROVIDER_CIRCUIT_OPEN":
+                break
+            if attempt + 1 < attempts:
+                await asyncio.sleep(0.8 * (attempt + 1))
 
     if fallback is not None:
         f_prov, f_cfg = fallback
