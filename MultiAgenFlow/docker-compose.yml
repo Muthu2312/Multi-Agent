@@ -65,6 +65,16 @@ services:
       MINIO_ENDPOINT: minio:9000
       UPSTASH_BLOB_TOKEN: ${UPSTASH_BLOB_TOKEN:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      DOCLING_ENABLED: ${DOCLING_ENABLED:-true}
+      DOCLING_MODEL_ID: ${DOCLING_MODEL_ID:-ibm-granite/granite-docling-v2-500m}
+      DOCLING_DEVICE: ${DOCLING_DEVICE:-auto}
+      DOCLING_ENABLE_GPU: ${DOCLING_ENABLE_GPU:-false}
+      DOCLING_BATCH_SIZE: ${DOCLING_BATCH_SIZE:-4}
+      DOCLING_MODEL_CACHE_DIR: /var/cache/docling
+      DOCLING_TIMEOUT: ${DOCLING_TIMEOUT:-300}
+      DOCLING_VLM_API_URL: ${DOCLING_VLM_API_URL:-}
+      DOCLING_ALLOW_FALLBACK: ${DOCLING_ALLOW_FALLBACK:-true}
+      MAX_UPLOAD_SIZE_BYTES: ${MAX_UPLOAD_SIZE_BYTES:-52428800}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
@@ -79,6 +89,8 @@ services:
     build:
       context: .
       dockerfile: infrastructure/docker/worker.Dockerfile
+      args:
+        INSTALL_DOCLING: ${INSTALL_DOCLING:-false}
     restart: unless-stopped
     env_file:
       - path: .env
@@ -91,6 +103,18 @@ services:
       MINIO_ENDPOINT: minio:9000
       UPSTASH_BLOB_TOKEN: ${UPSTASH_BLOB_TOKEN:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      DOCLING_ENABLED: ${DOCLING_ENABLED:-true}
+      DOCLING_MODEL_ID: ${DOCLING_MODEL_ID:-ibm-granite/granite-docling-v2-500m}
+      DOCLING_DEVICE: ${DOCLING_DEVICE:-auto}
+      DOCLING_ENABLE_GPU: ${DOCLING_ENABLE_GPU:-false}
+      DOCLING_BATCH_SIZE: ${DOCLING_BATCH_SIZE:-4}
+      DOCLING_MODEL_CACHE_DIR: /var/cache/docling
+      DOCLING_TIMEOUT: ${DOCLING_TIMEOUT:-300}
+      DOCLING_VLM_API_URL: ${DOCLING_VLM_API_URL:-}
+      DOCLING_ALLOW_FALLBACK: ${DOCLING_ALLOW_FALLBACK:-true}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    volumes:
+      - docling_cache:/var/cache/docling
     depends_on:
       postgres:
         condition: service_healthy
@@ -160,5 +184,6 @@ volumes:
   postgres_data:
   redis_data:
   minio_data:
+  docling_cache:
   prometheus_data:
   grafana_data:

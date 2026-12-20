@@ -35,6 +35,14 @@ services:
         sync: false
       - key: UPSTASH_BLOB_TOKEN
         sync: false
+      - key: DOCLING_MODEL_ID
+        value: ibm-granite/granite-docling-v2-500m
+      - key: DOCLING_ENABLE_GPU
+        value: "false"
+      - key: DOCLING_ALLOW_FALLBACK
+        value: "true"
+      - key: WORKER_CONCURRENCY
+        value: "2"
 
   # Celery Distributed Background Worker (Ingestion, Parsing, Embedding, Execution)
   - type: worker

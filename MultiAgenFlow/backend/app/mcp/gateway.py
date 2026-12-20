@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.exceptions import AppError, AuthorizationError, NotFoundError
 from app.core.minio_client import build_object_key, put_object_bytes
+from app.mcp.doc_tools import DOC_INTELLIGENCE_TOOL_NAMES, execute_doc_intelligence_mcp_tool
 from app.models.knowledge import FileRecord, FileVersion
 from app.models.mcp import MCPServer, MCPTool, ToolExecution
 from app.observability.logging import get_correlation_id, get_logger
@@ -316,6 +317,14 @@ async def invoke_tool_through_gateway(
                     "size_bytes": len(xlsx_bytes),
                     "download_path": f"/api/v1/files/{f_rec.id}/download",
                 }
+            elif tool_name in DOC_INTELLIGENCE_TOOL_NAMES:
+                out = await execute_doc_intelligence_mcp_tool(
+                    session,
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    tenant_id=tenant_id,
+                    project_id=project_id,
+                )
             else:
                 out = execute_builtin_tool(tool_name, arguments)
             dur = int((time.perf_counter() - t0) * 1000)

@@ -9,6 +9,15 @@ An enterprise-grade, modular, multi-tenant Multi-Agent AI Orchestration Platform
 ## Documentation Index
 
 - **System Architecture & Service Matrix**: [docs/architecture/SYSTEM_ARCHITECTURE.md](docs/architecture/SYSTEM_ARCHITECTURE.md)
+- **Granite Docling V2 Architecture & RAG Docs**:
+  - [docs/architecture.md](docs/architecture.md)
+  - [docs/granite_docling_integration.md](docs/granite_docling_integration.md)
+  - [docs/ingestion_pipeline.md](docs/ingestion_pipeline.md)
+  - [docs/chunking_strategy.md](docs/chunking_strategy.md)
+  - [docs/retrieval_pipeline.md](docs/retrieval_pipeline.md)
+  - [docs/api_reference.md](docs/api_reference.md)
+  - [docs/deployment.md](docs/deployment.md)
+  - [docs/troubleshooting.md](docs/troubleshooting.md)
 - **Database Entity Relationship Diagram**: [docs/architecture/DATABASE_ERD.md](docs/architecture/DATABASE_ERD.md)
 - **API Module Design (`/api/v1`)**: [docs/api/API_MODULE_DESIGN.md](docs/api/API_MODULE_DESIGN.md)
 - **Security Threat Model (STRIDE)**: [docs/security/SECURITY_THREAT_MODEL.md](docs/security/SECURITY_THREAT_MODEL.md)

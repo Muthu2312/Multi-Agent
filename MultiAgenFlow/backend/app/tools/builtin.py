@@ -61,6 +61,86 @@ BUILTIN_TOOLS_CATALOG: list[dict[str, Any]] = [
             "required": ["rows"],
         },
     },
+    {
+        "name": "get_document_status",
+        "description": "Inspect ingestion status, processing stage, metrics, and errors for a document.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {"document_id": {"type": "string"}},
+            "required": ["document_id"],
+        },
+    },
+    {
+        "name": "get_extracted_content",
+        "description": "Retrieve normalized Markdown, extracted tables, and optional DocLang XML for a document.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "string"},
+                "include_doclang": {"type": "boolean", "default": False},
+            },
+            "required": ["document_id"],
+        },
+    },
+    {
+        "name": "get_document_chunks",
+        "description": "Fetch paginated structure-aware chunks with page and section metadata.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "string"},
+                "limit": {"type": "integer", "default": 20},
+                "offset": {"type": "integer", "default": 0},
+                "element_type": {"type": "string"},
+                "page_number": {"type": "integer"},
+            },
+            "required": ["document_id"],
+        },
+    },
+    {
+        "name": "search_documents",
+        "description": "Run hybrid pgvector + full-text RRF search across authorized project documents.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 5},
+                "document_ids": {"type": "array", "items": {"type": "string"}},
+                "element_types": {"type": "array", "items": {"type": "string"}},
+                "page_numbers": {"type": "array", "items": {"type": "integer"}},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "query_documents",
+        "description": "Generate a grounded RAG answer with exact document/page citations.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "knowledge_base_id": {"type": "string"},
+                "top_k": {"type": "integer", "default": 5},
+                "document_ids": {"type": "array", "items": {"type": "string"}},
+                "element_types": {"type": "array", "items": {"type": "string"}},
+                "page_numbers": {"type": "array", "items": {"type": "integer"}},
+                "model_id": {"type": "string"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "reprocess_document",
+        "description": "Trigger re-extraction and re-indexing for an existing document.",
+        "input_schema_json": {
+            "type": "object",
+            "properties": {
+                "document_id": {"type": "string"},
+                "process_async": {"type": "boolean", "default": True},
+            },
+            "required": ["document_id"],
+        },
+    },
 ]
 
 _MATH_OPS = {
