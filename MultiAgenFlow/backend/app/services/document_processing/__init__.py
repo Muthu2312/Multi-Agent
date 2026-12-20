@@ -1,5 +1,11 @@
 """Granite Docling V2 document extraction, conversion, and DocLang normalization package."""
 
+from app.services.document_processing.chunker import (
+    ChunkingConfig,
+    StructureAwareChunk,
+    StructureAwareChunker,
+    default_token_counter,
+)
 from app.services.document_processing.docling_service import DoclingService
 from app.services.document_processing.document_converter import (
     ALL_SUPPORTED_EXTRACTION_EXTENSIONS,
@@ -38,7 +44,11 @@ from app.services.document_processing.extraction_service import (
 __all__ = [
     "ALL_SUPPORTED_EXTRACTION_EXTENSIONS",
     "BoundingBoxData",
+    "ChunkingConfig",
     "DOCLING_STRUCTURED_EXTENSIONS",
+    "StructureAwareChunk",
+    "StructureAwareChunker",
+    "default_token_counter",
     "DocLangNormalizationError",
     "DoclingConversionError",
     "DoclingModelUnavailableError",
