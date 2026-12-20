@@ -75,11 +75,21 @@ def _lookup_path(root: dict[str, Any], dotted: str) -> Any:
     return curr
 
 
-def _render_template(template: Any, state: WorkflowGraphState) -> Any:
+def _render_template(
+    template: Any,
+    state: WorkflowGraphState,
+    *,
+    prev_data: dict[str, Any] | None = None,
+    upstream_map: dict[str, dict[str, Any]] | None = None,
+) -> Any:
+    prev_scope = prev_data or {}
     lookup_root = {
         "inputs": state["inputs"],
         "context": state["shared_context"],
         "nodes": state["node_outputs"],
+        "prev": prev_scope,
+        "json": prev_scope,
+        "upstream": upstream_map if upstream_map is not None else state["node_outputs"],
     }
     if isinstance(template, str):
         # Exact single placeholder preserves non-string types (dict/list/int)
@@ -92,9 +102,15 @@ def _render_template(template: Any, state: WorkflowGraphState) -> Any:
             template,
         )
     if isinstance(template, dict):
-        return {k: _render_template(v, state) for k, v in template.items()}
+        return {
+            k: _render_template(v, state, prev_data=prev_data, upstream_map=upstream_map)
+            for k, v in template.items()
+        }
     if isinstance(template, list):
-        return [_render_template(item, state) for item in template]
+        return [
+            _render_template(item, state, prev_data=prev_data, upstream_map=upstream_map)
+            for item in template
+        ]
     return template
 
 
@@ -288,32 +304,52 @@ async def _load_execution_and_graph(
     return execution, wf_ver, nodes, edges
 
 
+def _collect_upstream_data(
+    incoming_edges: list[WorkflowEdge],
+    state: WorkflowGraphState,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    upstream_map: dict[str, dict[str, Any]] = {}
+    prev_data: dict[str, Any] = {}
+    for edge in incoming_edges:
+        src_out = state["node_outputs"].get(edge.source_node_key)
+        if not isinstance(src_out, dict):
+            continue
+        upstream_map[edge.source_node_key] = src_out
+        if edge.input_mapping_json:
+            for target_k, source_expr in edge.input_mapping_json.items():
+                if isinstance(source_expr, str) and source_expr.startswith("{{"):
+                    prev_data[target_k] = _render_template(source_expr, state)
+                elif isinstance(source_expr, str) and source_expr in src_out:
+                    prev_data[target_k] = src_out[source_expr]
+                else:
+                    prev_data[target_k] = _render_template(source_expr, state)
+        else:
+            prev_data.update(src_out)
+        prev_data["_source_node"] = edge.source_node_key
+    return prev_data, upstream_map
+
+
 def _assemble_node_input(
     node: WorkflowNode,
     incoming_edges: list[WorkflowEdge],
     state: WorkflowGraphState,
 ) -> dict[str, Any]:
-    if node.input_mapping_json:
-        return {
-            target_k: _render_template(expr, state)
-            for target_k, expr in node.input_mapping_json.items()
-        }
-
+    prev_data, upstream_map = _collect_upstream_data(incoming_edges, state)
     assembled: dict[str, Any] = dict(state["inputs"])
     assembled.update(state["shared_context"])
+    assembled.update(prev_data)
 
-    for edge in incoming_edges:
-        src_out = state["node_outputs"].get(edge.source_node_key, {})
-        if edge.input_mapping_json:
-            for target_k, source_expr in edge.input_mapping_json.items():
-                if isinstance(source_expr, str) and source_expr.startswith("{{"):
-                    assembled[target_k] = _render_template(source_expr, state)
-                elif isinstance(source_expr, str) and source_expr in src_out:
-                    assembled[target_k] = src_out[source_expr]
-                else:
-                    assembled[target_k] = _render_template(source_expr, state)
-        elif src_out:
-            assembled.update(src_out)
+    if node.input_mapping_json:
+        mapped = {
+            target_k: _render_template(
+                expr,
+                state,
+                prev_data=prev_data,
+                upstream_map=upstream_map,
+            )
+            for target_k, expr in node.input_mapping_json.items()
+        }
+        assembled.update(mapped)
 
     return assembled
 
@@ -405,10 +441,18 @@ async def _execute_node_logic(
         ).first()
         if row is None:
             raise AppError("MODEL_NOT_FOUND", "Configured model_config_id not found.", 404)
-        sys_prompt = str(_render_template(cfg.get("system_prompt", "You are a helpful AI node."), state))
+        sys_prompt = str(
+            _render_template(
+                cfg.get("system_prompt", "You are a helpful AI node."),
+                state,
+                prev_data=node_input,
+            )
+        )
         user_prompt = str(
             _render_template(
-                cfg.get("user_prompt", json.dumps(node_input, ensure_ascii=False)), state
+                cfg.get("user_prompt", json.dumps(node_input, ensure_ascii=False)),
+                state,
+                prev_data=node_input,
             )
         )
         res = await invoke_with_fallback(
@@ -443,7 +487,11 @@ async def _execute_node_logic(
         if kb is None:
             raise AppError("KB_NOT_FOUND", f"Authorized Knowledge Base '{kb_id}' not found.", 404)
         query_str = str(
-            _render_template(cfg.get("query_template", "{{inputs.query}}"), state)
+            _render_template(
+                cfg.get("query_template", "{{inputs.query}}"),
+                state,
+                prev_data=node_input,
+            )
             or node_input.get("query")
             or ""
         )
@@ -537,7 +585,7 @@ async def _execute_node_logic(
 
     if ntype == "guardrail":
         source_text = str(
-            _render_template(cfg.get("input_text", ""), state)
+            _render_template(cfg.get("input_text", ""), state, prev_data=node_input)
             or node_input.get("clean_text")
             or node_input.get("text")
             or node_input.get("answer")
@@ -573,7 +621,7 @@ async def _execute_node_logic(
     if ntype == "data_transformation":
         mapping = cfg.get("mapping", {})
         if mapping:
-            transformed = _render_template(mapping, state)
+            transformed = _render_template(mapping, state, prev_data=node_input)
             return (transformed if isinstance(transformed, dict) else {"value": transformed}), 0, 0.0, None
         return dict(node_input), 0, 0.0, None
 
@@ -597,15 +645,22 @@ async def _execute_node_logic(
         tool_name = str(cfg.get("tool_name", "")).strip()
         if not tool_name:
             raise AppError("MISSING_TOOL_NAME", f"MCP Tool node '{node.node_key}' requires tool_name.", 400)
-        rendered_args = _render_template(cfg.get("arguments", {}), state)
+        rendered_args = _render_template(cfg.get("arguments", {}), state, prev_data=node_input)
         if not isinstance(rendered_args, dict):
             rendered_args = {"input": rendered_args}
-        if tool_name == "export_excel" and not rendered_args.get("rows"):
-            rendered_args["rows"] = (
-                node_input.get("rows")
-                or node_input.get("answer")
-                or node_input
-            )
+        if tool_name == "export_excel":
+            raw_rows = rendered_args.get("rows")
+            if not raw_rows or (isinstance(raw_rows, str) and raw_rows.strip().startswith("{{")):
+                rendered_args["rows"] = (
+                    node_input.get("rows")
+                    or node_input.get("answer")
+                    or node_input.get("clean_text")
+                    or node_input.get("text")
+                    or node_input
+                )
+            raw_summary = rendered_args.get("summary_text")
+            if isinstance(raw_summary, str) and raw_summary.strip().startswith("{{"):
+                rendered_args["summary_text"] = node_input.get("summary") or ""
         tool_exec = await invoke_tool_through_gateway(
             session,
             tenant_id=state["tenant_id"],

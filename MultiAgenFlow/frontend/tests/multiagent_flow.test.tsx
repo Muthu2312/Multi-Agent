@@ -3,6 +3,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import MultiAgentFlowPage from "@/app/(platform)/multi-agent-flow/page";
+import {
+  compileStudioGraph,
+  createStudioNode,
+} from "@/features/multi-agent-flow/studio-graph";
 import { useUIStore } from "@/stores/ui-store";
 
 vi.mock("next/navigation", () => ({
@@ -102,8 +106,61 @@ describe("Multi-Agent Flow Visual Studio UI", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Guard/i }));
     expect(screen.getByText("First-Layer Document Guardrails")).toBeInTheDocument();
+    expect(screen.getByText("Input from Previous Node")).toBeInTheDocument();
+    expect(screen.getByText("{{prev.text}}")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Excel/i }));
     expect(screen.getByText("Tool — Export to Excel (.xlsx)")).toBeInTheDocument();
+    expect(screen.getByText("{{prev.answer}}")).toBeInTheDocument();
+  });
+
+  it("supports dragging blocks onto the canvas and compiles connected n8n-style upstream data flow", () => {
+    useUIStore.setState({ activeWorkspaceId: "w1", activeProjectId: "p1" });
+    render(withProviders(<MultiAgentFlowPage />));
+
+    fireEvent.click(screen.getByRole("button", { name: /Clear/i }));
+    const canvas = screen.getByTestId("studio-flow-canvas");
+    fireEvent.dragOver(canvas);
+    fireEvent.drop(canvas, {
+      clientX: 220,
+      clientY: 160,
+      dataTransfer: {
+        getData: (type: string) =>
+          type === "application/maf-studio-node" ? "llm" : "",
+      },
+    });
+
+    expect(screen.getByText("Custom LLM Prompt Node")).toBeInTheDocument();
+
+    const ids = new Set<string>();
+    const pdf = createStudioNode("pdf", { x: 0, y: 0 }, ids, "pdf_a");
+    ids.add(pdf.id);
+    const guard = createStudioNode("guardrail", { x: 240, y: 0 }, ids, "guard_a");
+    ids.add(guard.id);
+    const excel = createStudioNode("excel", { x: 480, y: 0 }, ids, "excel_a");
+
+    const compiled = compileStudioGraph({
+      nodes: [pdf, guard, excel],
+      edges: [
+        { id: "e_1", source: "pdf_a", target: "guard_a" },
+        { id: "e_2", source: "guard_a", target: "excel_a" },
+      ],
+      fallbackFileId: "f1",
+      fallbackModelId: "m1",
+      resolvedAgentIds: {},
+    });
+
+    expect(compiled.edges.map((e) => `${e.source_node_key}->${e.target_node_key}`)).toEqual([
+      "start_1->pdf_a",
+      "pdf_a->guard_a",
+      "guard_a->excel_a",
+      "excel_a->end_1",
+    ]);
+    const guardCompiled = compiled.nodes.find((n) => n.node_key === "guard_a");
+    expect(guardCompiled?.config_json.input_text).toBe("{{prev.text}}");
+    const excelCompiled = compiled.nodes.find((n) => n.node_key === "excel_a");
+    expect(
+      (excelCompiled?.config_json.arguments as Record<string, unknown>).rows
+    ).toBe("{{prev.answer}}");
   });
 });

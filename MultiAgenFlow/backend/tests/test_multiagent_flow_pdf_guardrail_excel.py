@@ -289,3 +289,79 @@ async def test_pdf_guardrail_multiagent_excel_pipeline(
     ws = wb["Important Items"]
     assert [ws.cell(1, i).value for i in range(1, 4)] == ["Deliverable", "Owner", "Budget"]
     assert [ws.cell(2, i).value for i in range(1, 4)] == ["Quarterly Audit", "Finance", "$25000"]
+
+    # Verify custom node keys using {{prev.*}} upstream bindings work dynamically
+    wf_prev = await test_client.post(
+        "/api/v1/workflows",
+        headers=hdr,
+        json={
+            "workspace_id": ws_id,
+            "project_id": proj_id,
+            "name": "Dynamic Prev Flow",
+            "slug": "dynamic-prev-flow",
+            "graph": {
+                "max_iterations": 10,
+                "cycle_policy": "disallow",
+                "nodes": [
+                    {"node_key": "start_1", "node_type": "start", "label": "Start"},
+                    {
+                        "node_key": "doc_custom",
+                        "node_type": "document_parser",
+                        "label": "PDF Source",
+                        "config_json": {"file_id": file_id},
+                    },
+                    {
+                        "node_key": "guard_custom",
+                        "node_type": "guardrail",
+                        "label": "Guard",
+                        "config_json": {"action": "redact", "input_text": "{{prev.text}}"},
+                    },
+                    {
+                        "node_key": "ext_custom",
+                        "node_type": "agent",
+                        "label": "Extractor",
+                        "config_json": {"agent_id": extractor["id"]},
+                        "input_mapping_json": {
+                            "query": "Extract JSON rows.",
+                            "source_data": "{{prev.clean_text}}",
+                        },
+                    },
+                    {
+                        "node_key": "xlsx_custom",
+                        "node_type": "mcp_tool",
+                        "label": "Excel Export",
+                        "config_json": {
+                            "tool_name": "export_excel",
+                            "arguments": {
+                                "rows": "{{prev.answer}}",
+                                "filename": "dynamic_prev.xlsx",
+                                "sheet_name": "Rows",
+                            },
+                        },
+                    },
+                    {"node_key": "end_1", "node_type": "end", "label": "End"},
+                ],
+                "edges": [
+                    {"edge_key": "ep1", "source_node_key": "start_1", "target_node_key": "doc_custom"},
+                    {"edge_key": "ep2", "source_node_key": "doc_custom", "target_node_key": "guard_custom"},
+                    {"edge_key": "ep3", "source_node_key": "guard_custom", "target_node_key": "ext_custom"},
+                    {"edge_key": "ep4", "source_node_key": "ext_custom", "target_node_key": "xlsx_custom"},
+                    {"edge_key": "ep5", "source_node_key": "xlsx_custom", "target_node_key": "end_1"},
+                ],
+            },
+        },
+    )
+    assert wf_prev.status_code == 201
+    ex_prev = await test_client.post(
+        f"/api/v1/workflows/{wf_prev.json()['id']}/execute",
+        headers=hdr,
+        json={"input_payload": {"file_id": file_id}},
+    )
+    assert ex_prev.status_code == 202
+    ex_prev_data = ex_prev.json()
+    assert ex_prev_data["status"] == "completed", ex_prev_data.get("error_message") or ex_prev_data
+    xlsx_out = next(s for s in ex_prev_data["steps"] if s["node_key"] == "xlsx_custom")[
+        "output_payload_json"
+    ]["output"]
+    assert xlsx_out["filename"] == "dynamic_prev.xlsx"
+    assert xlsx_out["rows_written"] == 1
