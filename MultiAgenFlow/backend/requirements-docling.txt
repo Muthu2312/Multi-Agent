@@ -1,0 +1,12 @@
+# Optional/Worker dependencies for IBM Granite Docling V2 document intelligence.
+# Install with CPU PyTorch on CPU-only machines:
+#   pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-docling.txt
+# Or standard CUDA PyTorch on GPU hosts:
+#   pip install -r requirements-docling.txt
+
+docling[vlm]==2.159.1
+docling-core==2.110.0
+doclang==0.11.0
+huggingface-hub==2.8.0
+transformers==5.27.1
+accelerate==1.16.0

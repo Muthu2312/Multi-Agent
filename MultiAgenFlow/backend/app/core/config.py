@@ -75,6 +75,56 @@ class Settings(BaseSettings):
     otel_exporter_otlp_endpoint: str = "http://localhost:4317"
     otel_enabled: bool = False
 
+    # IBM Granite Docling V2 & Document Intelligence
+    docling_enabled: bool = True
+    docling_model_id: str = "ibm-granite/granite-docling-v2-500m"
+    docling_preset: str = ""
+    docling_device: Literal["auto", "cpu", "cuda", "mps"] = "auto"
+    docling_enable_gpu: bool = False
+    docling_batch_size: int = 4
+    docling_model_cache_dir: str = "./.cache/docling_models"
+    docling_timeout: int = 300
+    docling_vlm_api_url: str = ""
+    docling_vlm_api_key: str = ""
+    docling_artifact_prefix: str = "docling-artifacts"
+    docling_allow_fallback: bool = True
+
+    # Structure-Aware Chunking & Ingestion Worker
+    chunk_max_tokens: int = 512
+    chunk_min_tokens: int = 64
+    chunk_overlap_tokens: int = 64
+    chunk_max_section_tokens: int = 1024
+    chunk_heading_aware: bool = True
+    chunk_table_strategy: Literal["preserve_split_with_header", "keep_whole", "markdown_rows"] = (
+        "preserve_split_with_header"
+    )
+    max_upload_size_bytes: int = 50 * 1024 * 1024
+    allowed_upload_extensions: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            ".pdf",
+            ".docx",
+            ".doc",
+            ".txt",
+            ".md",
+            ".csv",
+            ".xlsx",
+            ".xls",
+            ".json",
+            ".xml",
+            ".html",
+            ".pptx",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".webp",
+            ".tiff",
+        ]
+    )
+    worker_concurrency: int = 2
+    embedding_batch_size: int = 32
+    embedding_max_retries: int = 3
+    reranker_enabled: bool = True
+
     @field_validator("database_url", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
@@ -105,7 +155,7 @@ class Settings(BaseSettings):
             return v
         return value
 
-    @field_validator("cors_origins", mode="before")
+    @field_validator("cors_origins", "allowed_upload_extensions", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
         if isinstance(value, str):
@@ -115,6 +165,20 @@ class Settings(BaseSettings):
                 return [str(item).strip() for item in json.loads(stripped)]
             return [item.strip() for item in stripped.split(",") if item.strip()]
         return value
+
+    @property
+    def resolved_docling_preset(self) -> str:
+        """Resolve the official Docling VlmConvertOptions preset from configuration."""
+        if self.docling_preset.strip():
+            return self.docling_preset.strip()
+        model_lower = self.docling_model_id.strip().lower()
+        if "v2-2b" in model_lower or "v2_2b" in model_lower:
+            return "granite_docling_v2_2b"
+        if "v2-500m" in model_lower or "v2_500m" in model_lower:
+            return "granite_docling_v2_500m"
+        if "258m" in model_lower:
+            return "granite_docling"
+        return "granite_docling_v2_500m"
 
     @property
     def sync_database_url(self) -> str:
