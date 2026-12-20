@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, FileCheck2, Plus, Search, Trash2, Unlink } from "lucide-react";
+import { Database, FileCheck2, Plus, Search, Sparkles, Trash2, Unlink } from "lucide-react";
 import {
   Badge,
   Button,
@@ -17,9 +17,9 @@ import {
   Skeleton,
 } from "@/components/ui/primitives";
 import { useProjectScope } from "@/hooks/use-project-scope";
-import { ApiClientError, documentsApi, knowledgeBasesApi } from "@/services/api";
+import { ApiClientError, documentsApi, knowledgeBasesApi, ragApi } from "@/services/api";
 import { useUIStore } from "@/stores/ui-store";
-import type { KnowledgeQueryResponse } from "@/types/platform";
+import type { KnowledgeQueryResponse, RAGQueryResponse } from "@/types/platform";
 
 export default function KnowledgeBasesPage() {
   const queryClient = useQueryClient();
@@ -33,7 +33,9 @@ export default function KnowledgeBasesPage() {
   const [selectedKbId, setSelectedKbId] = useState<string | null>(null);
   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
   const [queryText, setQueryText] = useState("");
+  const [elementTypeFilter, setElementTypeFilter] = useState("");
   const [queryResult, setQueryResult] = useState<KnowledgeQueryResponse | null>(null);
+  const [ragResult, setRagResult] = useState<RAGQueryResponse | null>(null);
 
   const kbsQuery = useQuery({
     queryKey: ["knowledge-bases", activeProjectId],
@@ -120,11 +122,47 @@ export default function KnowledgeBasesPage() {
 
   const queryMut = useMutation({
     mutationFn: () =>
-      knowledgeBasesApi.query(selectedKbId!, { query: queryText, top_k: topK, rerank }),
-    onSuccess: (data) => setQueryResult(data),
+      knowledgeBasesApi.query(selectedKbId!, {
+        query: queryText,
+        top_k: topK,
+        rerank,
+      }),
+    onSuccess: (data) => {
+      setRagResult(null);
+      setQueryResult(data);
+    },
     onError: (err) => {
       pushToast({
         title: "Retrieval error",
+        description: err instanceof ApiClientError ? err.message : "Error",
+        variant: "error",
+      });
+    },
+  });
+
+  const ragAnswerMut = useMutation({
+    mutationFn: () =>
+      ragApi.query({
+        query: queryText,
+        project_id: activeProjectId!,
+        knowledge_base_id: selectedKbId!,
+        element_types: elementTypeFilter ? [elementTypeFilter] : undefined,
+        top_k: topK,
+        rerank,
+      }),
+    onSuccess: (data) => {
+      setRagResult(data);
+      setQueryResult({
+        knowledge_base_id: selectedKbId!,
+        query: data.query,
+        results: data.citations,
+        retrieval_latency_ms: data.retrieval_latency_ms,
+        rerank_latency_ms: data.rerank_latency_ms,
+      });
+    },
+    onError: (err) => {
+      pushToast({
+        title: "RAG answer error",
         description: err instanceof ApiClientError ? err.message : "Error",
         variant: "error",
       });
@@ -383,24 +421,66 @@ export default function KnowledgeBasesPage() {
                   </div>
                 </div>
 
-                {/* Retrieval Tester */}
+                {/* Retrieval & Grounded RAG Tester */}
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (queryText.trim()) queryMut.mutate();
                   }}
-                  className="flex gap-2"
+                  className="flex flex-wrap gap-2"
                 >
                   <Input
+                    className="flex-1 min-w-[200px]"
                     placeholder="Test retrieval query (e.g. compliance threshold or invoice total)..."
                     value={queryText}
                     onChange={(e) => setQueryText(e.target.value)}
                   />
+                  <select
+                    aria-label="Filter element type"
+                    value={elementTypeFilter}
+                    onChange={(e) => setElementTypeFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 text-xs"
+                  >
+                    <option value="">All elements</option>
+                    <option value="table">Tables</option>
+                    <option value="paragraph">Paragraphs</option>
+                    <option value="formula">Formulas</option>
+                    <option value="code">Code</option>
+                  </select>
                   <Button type="submit" disabled={queryMut.isPending}>
                     <Search className="h-3.5 w-3.5" />
                     {queryMut.isPending ? "Searching..." : "Retrieve"}
                   </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!queryText.trim() || ragAnswerMut.isPending}
+                    onClick={() => ragAnswerMut.mutate()}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {ragAnswerMut.isPending ? "Answering..." : "Ask AI"}
+                  </Button>
                 </form>
+
+                {ragResult ? (
+                  <div className="rounded-lg border border-blue-500/30 bg-blue-500/5 p-3 text-xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-blue-300">Grounded RAG Answer</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge tone={ragResult.insufficient_evidence ? "warning" : "success"}>
+                          {ragResult.insufficient_evidence ? "Insufficient Evidence" : "Grounded"}
+                        </Badge>
+                        {ragResult.model_used ? (
+                          <Badge tone="neutral">{ragResult.model_used}</Badge>
+                        ) : null}
+                        <Badge tone="neutral">
+                          {ragResult.retrieval_latency_ms}ms ret · {ragResult.generation_latency_ms}ms llm
+                        </Badge>
+                      </div>
+                    </div>
+                    <p className="whitespace-pre-wrap text-[var(--foreground)]">{ragResult.answer}</p>
+                  </div>
+                ) : null}
 
                 {queryResult ? (
                   <div className="space-y-2.5">
@@ -421,12 +501,26 @@ export default function KnowledgeBasesPage() {
                             <span className="font-semibold text-blue-400">
                               {hit.document_title} (chunk #{hit.chunk_index})
                             </span>
-                            <div className="flex gap-1.5">
+                            <div className="flex flex-wrap gap-1.5">
+                              {hit.page_number ? (
+                                <Badge tone="success">Page {hit.page_number}</Badge>
+                              ) : null}
+                              {hit.element_type ? (
+                                <Badge tone="neutral">{hit.element_type}</Badge>
+                              ) : null}
                               <Badge tone="info">score {hit.combined_score.toFixed(3)}</Badge>
+                              {hit.rrf_score !== undefined ? (
+                                <Badge tone="neutral">rrf {hit.rrf_score.toFixed(3)}</Badge>
+                              ) : null}
                               <Badge tone="neutral">vec {hit.vector_score.toFixed(3)}</Badge>
                               <Badge tone="neutral">lex {hit.lexical_score.toFixed(3)}</Badge>
                             </div>
                           </div>
+                          {hit.heading_path?.length ? (
+                            <p className="text-[11px] text-[var(--muted-foreground)]">
+                              Section: {hit.heading_path.join(" > ")}
+                            </p>
+                          ) : null}
                           <p className="whitespace-pre-wrap text-[var(--foreground)]/90">
                             {hit.content}
                           </p>

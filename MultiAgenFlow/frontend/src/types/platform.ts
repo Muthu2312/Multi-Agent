@@ -160,6 +160,7 @@ export interface FileProcessingJobItem {
   chunk_overlap: number;
   error_message: string | null;
   stage_history_json: Array<{ stage: string; status: string; timestamp: string }>;
+  metrics_json?: Record<string, unknown>;
   started_at: string | null;
   completed_at: string | null;
   created_at: string;
@@ -176,9 +177,82 @@ export interface DocumentItem {
   status: string;
   word_count: number;
   chunk_count: number;
+  extraction_engine?: string | null;
+  model_version?: string | null;
+  total_pages?: number;
+  total_elements?: number;
+  table_count?: number;
+  processing_duration_ms?: number;
+  artifact_key?: string | null;
   extracted_metadata_json: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+}
+
+export interface DocumentChunkItem {
+  id: string;
+  chunk_index: number;
+  content: string;
+  token_estimate: number;
+  page_number?: number | null;
+  section_title?: string | null;
+  heading_path_json?: string[];
+  element_type?: string;
+  previous_chunk_id?: string | null;
+  next_chunk_id?: string | null;
+  metadata_json: Record<string, unknown>;
+}
+
+export interface DocumentStatusItem {
+  document_id: string;
+  file_id: string | null;
+  filename: string;
+  status: string;
+  processing_status: string;
+  current_stage: string;
+  attempt_count: number;
+  extraction_engine: string | null;
+  model_version: string | null;
+  total_pages: number;
+  total_elements: number;
+  table_count: number;
+  chunk_count: number;
+  error_message: string | null;
+  stage_history_json: Array<{ stage: string; status: string; timestamp: string }>;
+  metrics_json: Record<string, unknown>;
+  updated_at: string;
+}
+
+export interface DocumentExtractionTable {
+  element_id: string;
+  page_number: number | null;
+  heading_hierarchy?: string[];
+  table: {
+    headers: string[];
+    rows: string[][];
+    num_rows: number;
+    num_cols: number;
+    markdown: string;
+    caption?: string | null;
+  };
+}
+
+export interface DocumentExtractionItem {
+  document_id: string;
+  title: string;
+  doc_type: string;
+  extraction_engine: string | null;
+  model_version: string | null;
+  total_pages: number;
+  total_elements: number;
+  table_count: number;
+  processing_duration_ms: number;
+  artifact_key: string | null;
+  markdown: string;
+  doclang_xml: string | null;
+  elements: Array<Record<string, unknown>>;
+  tables: DocumentExtractionTable[];
+  metadata: Record<string, unknown>;
 }
 
 export interface KnowledgeBaseItem {
@@ -209,8 +283,14 @@ export interface RetrievedChunkCitation {
   file_id: string | null;
   chunk_index: number;
   content: string;
+  page_number?: number | null;
+  section_title?: string | null;
+  heading_path?: string[];
+  element_type?: string;
   vector_score: number;
   lexical_score: number;
+  rrf_score?: number;
+  rerank_score?: number;
   combined_score: number;
   metadata_json: Record<string, unknown>;
 }
@@ -219,6 +299,22 @@ export interface KnowledgeQueryResponse {
   knowledge_base_id: string;
   query: string;
   results: RetrievedChunkCitation[];
+  retrieval_latency_ms?: number;
+  rerank_latency_ms?: number;
+}
+
+export interface RAGQueryResponse {
+  query: string;
+  answer: string;
+  grounded: boolean;
+  insufficient_evidence: boolean;
+  model_used: string | null;
+  provider_used: string | null;
+  citations: RetrievedChunkCitation[];
+  retrieval_latency_ms: number;
+  rerank_latency_ms: number;
+  generation_latency_ms: number;
+  total_tokens: number;
 }
 
 export interface DashboardMetrics {

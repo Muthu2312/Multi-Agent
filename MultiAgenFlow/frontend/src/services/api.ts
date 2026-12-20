@@ -10,7 +10,10 @@ import type {
   AuthResponse,
   BuiltinToolItem,
   DashboardMetrics,
+  DocumentChunkItem,
+  DocumentExtractionItem,
   DocumentItem,
+  DocumentStatusItem,
   ExecutionItem,
   ExecutionReportResponse,
   FileProcessingJobItem,
@@ -26,6 +29,7 @@ import type {
   ModelConfigItem,
   Project,
   ProviderTestResult,
+  RAGQueryResponse,
   RoleSummary,
   TenantSummary,
   TenantUser,
@@ -273,6 +277,59 @@ export const documentsApi = {
     apiRequest<DocumentItem[]>(
       projectId ? `/documents?project_id=${encodeURIComponent(projectId)}` : "/documents"
     ),
+  get: (documentId: string) => apiRequest<DocumentItem>(`/documents/${documentId}`),
+  status: (documentId: string) =>
+    apiRequest<DocumentStatusItem>(`/documents/${documentId}/status`),
+  extraction: (documentId: string, includeDoclang = false) =>
+    apiRequest<DocumentExtractionItem>(
+      `/documents/${documentId}/extraction?include_doclang=${includeDoclang ? "true" : "false"}`
+    ),
+  chunks: (
+    documentId: string,
+    params?: { limit?: number; offset?: number; element_type?: string; page_number?: number }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    if (params?.element_type) qs.set("element_type", params.element_type);
+    if (params?.page_number !== undefined) qs.set("page_number", String(params.page_number));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return apiRequest<DocumentChunkItem[]>(`/documents/${documentId}/chunks${suffix}`);
+  },
+  reprocess: (documentId: string) =>
+    apiRequest<FileProcessingJobItem>(`/documents/${documentId}/reprocess`, { method: "POST" }),
+  delete: (documentId: string) =>
+    apiRequest<void>(`/documents/${documentId}`, { method: "DELETE" }),
+};
+
+export const ragApi = {
+  retrieve: (payload: {
+    query: string;
+    project_id: string;
+    knowledge_base_id?: string;
+    document_ids?: string[];
+    element_types?: string[];
+    page_numbers?: number[];
+    top_k?: number;
+    rerank?: boolean;
+  }) =>
+    apiRequest<{
+      query: string;
+      citations: KnowledgeQueryResponse["results"];
+      retrieval_latency_ms: number;
+      rerank_latency_ms: number;
+    }>("/rag/retrieve", { method: "POST", body: JSON.stringify(payload) }),
+  query: (payload: {
+    query: string;
+    project_id: string;
+    knowledge_base_id?: string;
+    document_ids?: string[];
+    element_types?: string[];
+    page_numbers?: number[];
+    top_k?: number;
+    rerank?: boolean;
+    model_id?: string;
+  }) => apiRequest<RAGQueryResponse>("/rag/query", { method: "POST", body: JSON.stringify(payload) }),
 };
 
 export const knowledgeBasesApi = {

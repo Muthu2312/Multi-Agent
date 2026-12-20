@@ -7,8 +7,10 @@ import {
   Download,
   FileText,
   History,
+  Layers,
   RefreshCw,
   Search,
+  Table2,
   Trash2,
   UploadCloud,
 } from "lucide-react";
@@ -25,7 +27,7 @@ import {
   Skeleton,
 } from "@/components/ui/primitives";
 import { useProjectScope } from "@/hooks/use-project-scope";
-import { ApiClientError, filesApi } from "@/services/api";
+import { ApiClientError, documentsApi, filesApi } from "@/services/api";
 import { useUIStore } from "@/stores/ui-store";
 
 function formatBytes(bytes: number): string {
@@ -44,6 +46,10 @@ export default function FilesPage() {
   const [folderPath, setFolderPath] = useState("/");
   const [tagsText, setTagsText] = useState("");
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<
+    "pipeline" | "extraction" | "tables" | "chunks" | "versions"
+  >("pipeline");
+  const [chunkFilter, setChunkFilter] = useState<string>("");
   const [dragActive, setDragActive] = useState(false);
 
   const filesQuery = useQuery({
@@ -68,6 +74,31 @@ export default function FilesPage() {
     queryKey: ["file-versions", selectedFileId],
     queryFn: () => filesApi.versions(selectedFileId!),
     enabled: Boolean(selectedFileId),
+  });
+
+  const docsQuery = useQuery({
+    queryKey: ["documents", activeProjectId],
+    queryFn: () => documentsApi.list(activeProjectId || undefined),
+    enabled: Boolean(activeProjectId),
+    refetchInterval: 5000,
+  });
+
+  const selectedDoc = (docsQuery.data || []).find((d) => d.file_id === selectedFileId) || null;
+
+  const extractionQuery = useQuery({
+    queryKey: ["doc-extraction", selectedDoc?.id],
+    queryFn: () => documentsApi.extraction(selectedDoc!.id, false),
+    enabled: Boolean(selectedDoc?.id) && (inspectorTab === "extraction" || inspectorTab === "tables"),
+  });
+
+  const chunksQuery = useQuery({
+    queryKey: ["doc-chunks", selectedDoc?.id, chunkFilter],
+    queryFn: () =>
+      documentsApi.chunks(selectedDoc!.id, {
+        limit: 50,
+        element_type: chunkFilter || undefined,
+      }),
+    enabled: Boolean(selectedDoc?.id) && inspectorTab === "chunks",
   });
 
   const uploadMut = useMutation({
@@ -321,71 +352,222 @@ export default function FilesPage() {
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <History className="h-4 w-4 text-sky-400" />
-              Pipeline & Versions
+              Document Intelligence Inspector
             </CardTitle>
-            <CardDescription>Stage-by-stage ingestion history and MinIO versions.</CardDescription>
+            <CardDescription>
+              Granite Docling V2 extraction, tables, structure-aware chunks, and versions.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
             {!selectedFileId ? (
               <p className="text-[var(--muted-foreground)]">Select a file to inspect details.</p>
             ) : (
               <>
-                <div>
-                  <p className="mb-1.5 font-semibold">Latest Processing Job</p>
-                  {jobsQuery.data?.[0] ? (
-                    <div className="space-y-1.5 rounded-lg bg-[var(--surface-muted)] p-2.5">
-                      <div className="flex items-center justify-between">
-                        <span>Stage: {jobsQuery.data[0].current_stage}</span>
-                        <Badge
-                          tone={
-                            jobsQuery.data[0].status === "completed"
-                              ? "success"
-                              : jobsQuery.data[0].status === "failed"
-                              ? "danger"
-                              : "info"
-                          }
-                        >
-                          {jobsQuery.data[0].status}
-                        </Badge>
-                      </div>
-                      {jobsQuery.data[0].error_message ? (
-                        <p className="text-red-400">{jobsQuery.data[0].error_message}</p>
-                      ) : null}
-                      <div className="max-h-44 overflow-y-auto space-y-1 pt-1">
-                        {jobsQuery.data[0].stage_history_json.map((st, idx) => (
-                          <div key={idx} className="flex justify-between text-[11px]">
-                            <span className="font-mono">{st.stage}</span>
-                            <span className="text-[var(--muted-foreground)]">{st.status}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : (
-                    <Skeleton className="h-20 w-full" />
-                  )}
+                <div className="grid grid-cols-5 gap-1 rounded-lg bg-[var(--surface-muted)] p-1 text-[11px]">
+                  {[
+                    { key: "pipeline", label: "Status" },
+                    { key: "extraction", label: "Text" },
+                    { key: "tables", label: "Tables" },
+                    { key: "chunks", label: "Chunks" },
+                    { key: "versions", label: "Versions" },
+                  ].map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => setInspectorTab(t.key as typeof inspectorTab)}
+                      className={`rounded-md py-1 font-medium transition-colors ${
+                        inspectorTab === t.key
+                          ? "bg-blue-600 text-white"
+                          : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
                 </div>
 
-                <div>
-                  <p className="mb-1.5 font-semibold">
-                    Versions ({versionsQuery.data?.length || 0})
-                  </p>
-                  <div className="space-y-1.5">
-                    {versionsQuery.data?.map((v) => (
-                      <div
-                        key={v.id}
-                        className="rounded-lg border border-[var(--border)] p-2"
-                      >
-                        <div className="flex justify-between font-medium">
-                          <span>Version {v.version_number}</span>
-                          <span>{formatBytes(v.size_bytes)}</span>
-                        </div>
-                        <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--muted-foreground)]">
-                          sha256: {v.checksum_sha256}
-                        </p>
-                      </div>
-                    ))}
+                {selectedDoc ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedDoc.extraction_engine ? (
+                      <Badge tone="info">{selectedDoc.extraction_engine}</Badge>
+                    ) : null}
+                    <Badge tone="neutral">{selectedDoc.total_pages ?? 0} pages</Badge>
+                    <Badge tone="neutral">{selectedDoc.table_count ?? 0} tables</Badge>
+                    <Badge tone="neutral">{selectedDoc.chunk_count} chunks</Badge>
                   </div>
-                </div>
+                ) : null}
+
+                {inspectorTab === "pipeline" ? (
+                  <div>
+                    <p className="mb-1.5 font-semibold">Latest Processing Job</p>
+                    {jobsQuery.data?.[0] ? (
+                      <div className="space-y-2 rounded-lg bg-[var(--surface-muted)] p-2.5">
+                        <div className="flex items-center justify-between">
+                          <span>Stage: {jobsQuery.data[0].current_stage}</span>
+                          <Badge
+                            tone={
+                              jobsQuery.data[0].status === "completed"
+                                ? "success"
+                                : jobsQuery.data[0].status === "failed"
+                                ? "danger"
+                                : "info"
+                            }
+                          >
+                            {jobsQuery.data[0].status}
+                          </Badge>
+                        </div>
+                        {jobsQuery.data[0].error_message ? (
+                          <p className="text-red-400">{jobsQuery.data[0].error_message}</p>
+                        ) : null}
+                        <div className="max-h-44 overflow-y-auto space-y-1 pt-1">
+                          {jobsQuery.data[0].stage_history_json.map((st, idx) => (
+                            <div key={idx} className="flex justify-between text-[11px]">
+                              <span className="font-mono">{st.stage}</span>
+                              <span className="text-[var(--muted-foreground)]">{st.status}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <Skeleton className="h-20 w-full" />
+                    )}
+                  </div>
+                ) : null}
+
+                {inspectorTab === "extraction" ? (
+                  <div className="space-y-2">
+                    {!selectedDoc ? (
+                      <p className="text-[var(--muted-foreground)]">Document extraction not ready yet.</p>
+                    ) : extractionQuery.isLoading ? (
+                      <Skeleton className="h-32 w-full" />
+                    ) : (
+                      <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-[11px]">
+                        {extractionQuery.data?.markdown || "No markdown extracted."}
+                      </pre>
+                    )}
+                  </div>
+                ) : null}
+
+                {inspectorTab === "tables" ? (
+                  <div className="space-y-3 max-h-72 overflow-y-auto">
+                    {!selectedDoc ? (
+                      <p className="text-[var(--muted-foreground)]">Document not ready yet.</p>
+                    ) : extractionQuery.isLoading ? (
+                      <Skeleton className="h-32 w-full" />
+                    ) : !extractionQuery.data?.tables?.length ? (
+                      <p className="text-[var(--muted-foreground)]">No structured tables found.</p>
+                    ) : (
+                      extractionQuery.data.tables.map((t, idx) => (
+                        <div key={t.element_id || idx} className="rounded-lg border border-[var(--border)] p-2 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="flex items-center gap-1 font-semibold">
+                              <Table2 className="h-3 w-3 text-purple-400" />
+                              Table {idx + 1}
+                            </span>
+                            {t.page_number ? <Badge tone="info">Page {t.page_number}</Badge> : null}
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full border-collapse text-[11px]">
+                              {t.table.headers.length ? (
+                                <thead>
+                                  <tr className="border-b border-[var(--border)] bg-[var(--surface-muted)]">
+                                    {t.table.headers.map((h, hi) => (
+                                      <th key={hi} className="px-2 py-1 text-left font-semibold">
+                                        {h}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                              ) : null}
+                              <tbody>
+                                {t.table.rows.slice(0, 10).map((row, ri) => (
+                                  <tr key={ri} className="border-b border-[var(--border)]/50">
+                                    {row.map((cell, ci) => (
+                                      <td key={ci} className="px-2 py-1">
+                                        {cell}
+                                      </td>
+                                    ))}
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ) : null}
+
+                {inspectorTab === "chunks" ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1 font-semibold">
+                        <Layers className="h-3.5 w-3.5 text-emerald-400" />
+                        Chunks ({chunksQuery.data?.length || 0})
+                      </span>
+                      <select
+                        aria-label="Filter chunks by element type"
+                        value={chunkFilter}
+                        onChange={(e) => setChunkFilter(e.target.value)}
+                        className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-1 text-[11px]"
+                      >
+                        <option value="">All types</option>
+                        <option value="table">Tables</option>
+                        <option value="paragraph">Paragraphs</option>
+                        <option value="formula">Formulas</option>
+                        <option value="code">Code</option>
+                        <option value="section">Sections</option>
+                      </select>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto space-y-2">
+                      {chunksQuery.isLoading ? (
+                        <Skeleton className="h-24 w-full" />
+                      ) : !chunksQuery.data?.length ? (
+                        <p className="text-[var(--muted-foreground)]">No chunks indexed yet.</p>
+                      ) : (
+                        chunksQuery.data.map((ch) => (
+                          <div key={ch.id} className="rounded-lg border border-[var(--border)] p-2 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone="neutral">#{ch.chunk_index}</Badge>
+                              {ch.element_type ? <Badge tone="info">{ch.element_type}</Badge> : null}
+                              {ch.page_number ? <Badge tone="success">Page {ch.page_number}</Badge> : null}
+                              {ch.section_title ? (
+                                <span className="truncate text-[10px] text-[var(--muted-foreground)]">
+                                  {ch.section_title}
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="whitespace-pre-wrap text-[11px]">{ch.content}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+
+                {inspectorTab === "versions" ? (
+                  <div>
+                    <p className="mb-1.5 font-semibold">
+                      Versions ({versionsQuery.data?.length || 0})
+                    </p>
+                    <div className="space-y-1.5">
+                      {versionsQuery.data?.map((v) => (
+                        <div
+                          key={v.id}
+                          className="rounded-lg border border-[var(--border)] p-2"
+                        >
+                          <div className="flex justify-between font-medium">
+                            <span>Version {v.version_number}</span>
+                            <span>{formatBytes(v.size_bytes)}</span>
+                          </div>
+                          <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--muted-foreground)]">
+                            sha256: {v.checksum_sha256}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
               </>
             )}
           </CardContent>
