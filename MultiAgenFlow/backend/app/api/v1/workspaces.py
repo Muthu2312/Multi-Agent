@@ -29,6 +29,7 @@ from app.security.crypto import hash_password
 from app.security.dependencies import (
     CurrentUser,
     get_current_user,
+    invalidate_user_auth_cache,
     require_permissions,
     resolve_user_roles_and_permissions,
 )
@@ -470,6 +471,7 @@ async def assign_user_role(
             )
         )
         await session.commit()
+        invalidate_user_auth_cache(user.id, current_user.tenant_id)
 
     roles, _ = await resolve_user_roles_and_permissions(session, user)
     return TenantUserResponse(
@@ -491,84 +493,60 @@ async def get_dashboard_metrics(
     session: AsyncSession = Depends(get_db_session),
 ) -> DashboardMetricsResponse:
     tid = current_user.tenant_id
-    ws_cnt = (
-        await session.execute(select(func.count(Workspace.id)).where(Workspace.tenant_id == tid))
-    ).scalar_one()
-    proj_cnt = (
-        await session.execute(select(func.count(Project.id)).where(Project.tenant_id == tid))
-    ).scalar_one()
-    file_cnt = (
-        await session.execute(select(func.count(FileRecord.id)).where(FileRecord.tenant_id == tid))
-    ).scalar_one()
-    storage_bytes = (
+    row = (
         await session.execute(
-            select(func.coalesce(func.sum(FileRecord.size_bytes), 0)).where(
-                FileRecord.tenant_id == tid
+            select(
+                select(func.count(Workspace.id)).where(Workspace.tenant_id == tid).scalar_subquery(),
+                select(func.count(Project.id)).where(Project.tenant_id == tid).scalar_subquery(),
+                select(func.count(FileRecord.id)).where(FileRecord.tenant_id == tid).scalar_subquery(),
+                select(func.coalesce(func.sum(FileRecord.size_bytes), 0))
+                .where(FileRecord.tenant_id == tid)
+                .scalar_subquery(),
+                select(func.count(Document.id)).where(Document.tenant_id == tid).scalar_subquery(),
+                select(func.count(Document.id))
+                .where(Document.tenant_id == tid, Document.status == "ready")
+                .scalar_subquery(),
+                select(func.count(KnowledgeBase.id)).where(KnowledgeBase.tenant_id == tid).scalar_subquery(),
+                select(func.count(User.id)).where(User.tenant_id == tid).scalar_subquery(),
+                select(func.count(Agent.id)).where(Agent.tenant_id == tid).scalar_subquery(),
+                select(func.count(AgentTestRun.id)).where(AgentTestRun.tenant_id == tid).scalar_subquery(),
+                select(func.count(AgentTestRun.id))
+                .where(AgentTestRun.tenant_id == tid, AgentTestRun.status == "completed")
+                .scalar_subquery(),
+                select(func.count(AgentTestRun.id))
+                .where(AgentTestRun.tenant_id == tid, AgentTestRun.status == "failed")
+                .scalar_subquery(),
+                select(func.count(Workflow.id))
+                .where(Workflow.tenant_id == tid, Workflow.status != "disabled")
+                .scalar_subquery(),
+                select(func.count(Execution.id)).where(Execution.tenant_id == tid).scalar_subquery(),
+                select(func.count(Execution.id))
+                .where(Execution.tenant_id == tid, Execution.status == "completed")
+                .scalar_subquery(),
+                select(func.count(Execution.id))
+                .where(Execution.tenant_id == tid, Execution.status == "failed")
+                .scalar_subquery(),
             )
         )
-    ).scalar_one()
-    doc_cnt = (
-        await session.execute(select(func.count(Document.id)).where(Document.tenant_id == tid))
-    ).scalar_one()
-    ready_doc_cnt = (
-        await session.execute(
-            select(func.count(Document.id)).where(
-                Document.tenant_id == tid, Document.status == "ready"
-            )
-        )
-    ).scalar_one()
-    kb_cnt = (
-        await session.execute(
-            select(func.count(KnowledgeBase.id)).where(KnowledgeBase.tenant_id == tid)
-        )
-    ).scalar_one()
-    user_cnt = (
-        await session.execute(select(func.count(User.id)).where(User.tenant_id == tid))
-    ).scalar_one()
-    agent_cnt = (
-        await session.execute(select(func.count(Agent.id)).where(Agent.tenant_id == tid))
-    ).scalar_one()
-    run_cnt = (
-        await session.execute(select(func.count(AgentTestRun.id)).where(AgentTestRun.tenant_id == tid))
-    ).scalar_one()
-    run_ok_cnt = (
-        await session.execute(
-            select(func.count(AgentTestRun.id)).where(
-                AgentTestRun.tenant_id == tid, AgentTestRun.status == "completed"
-            )
-        )
-    ).scalar_one()
-    run_fail_cnt = (
-        await session.execute(
-            select(func.count(AgentTestRun.id)).where(
-                AgentTestRun.tenant_id == tid, AgentTestRun.status == "failed"
-            )
-        )
-    ).scalar_one()
-    wf_cnt = (
-        await session.execute(
-            select(func.count(Workflow.id)).where(
-                Workflow.tenant_id == tid, Workflow.status != "disabled"
-            )
-        )
-    ).scalar_one()
-    exec_cnt = (
-        await session.execute(select(func.count(Execution.id)).where(Execution.tenant_id == tid))
-    ).scalar_one()
-    exec_ok_cnt = (
-        await session.execute(
-            select(func.count(Execution.id)).where(
-                Execution.tenant_id == tid, Execution.status == "completed"
-            )
-        )
-    ).scalar_one()
-    exec_fail_cnt = (
-        await session.execute(
-            select(func.count(Execution.id)).where(
-                Execution.tenant_id == tid, Execution.status == "failed"
-            )
-        )
-    ).scalar_one()
+    ).one()
+    (
+        ws_cnt,
+        proj_cnt,
+        file_cnt,
+        storage_bytes,
+        doc_cnt,
+        ready_doc_cnt,
+        kb_cnt,
+        user_cnt,
+        agent_cnt,
+        run_cnt,
+        run_ok_cnt,
+        run_fail_cnt,
+        wf_cnt,
+        exec_cnt,
+        exec_ok_cnt,
+        exec_fail_cnt,
+    ) = row
 
     return DashboardMetricsResponse(
         workspaces_count=int(ws_cnt),

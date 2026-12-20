@@ -11,6 +11,7 @@ import { useAuthStore } from "@/stores/auth-store";
 export default function PlatformLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const tokens = useAuthStore((s) => s.tokens);
+  const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const [hydrated, setHydrated] = useState(false);
@@ -29,6 +30,7 @@ export default function PlatformLayout({ children }: { children: React.ReactNode
     queryKey: ["auth", "me"],
     queryFn: authApi.me,
     enabled: hydrated && Boolean(tokens?.access_token),
+    staleTime: 60_000,
   });
 
   useEffect(() => {
@@ -44,7 +46,7 @@ export default function PlatformLayout({ children }: { children: React.ReactNode
     }
   }, [isError, clearAuth, router]);
 
-  if (!hydrated || !tokens?.access_token || isLoading) {
+  if (!hydrated || !tokens?.access_token || (isLoading && !user)) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[var(--bg)] p-8">
         <div className="w-full max-w-md space-y-3">

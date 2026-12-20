@@ -13,12 +13,14 @@ export function useProjectScope() {
   const workspacesQuery = useQuery({
     queryKey: ["workspaces"],
     queryFn: workspacesApi.listWorkspaces,
+    staleTime: 60_000,
   });
 
   const projectsQuery = useQuery({
     queryKey: ["projects", activeWorkspaceId],
     queryFn: () => workspacesApi.listProjects(activeWorkspaceId || undefined),
-    enabled: Boolean(workspacesQuery.data),
+    enabled: Boolean(activeWorkspaceId || workspacesQuery.data),
+    staleTime: 60_000,
   });
 
   useEffect(() => {

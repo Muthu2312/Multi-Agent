@@ -30,6 +30,18 @@ import { useProjectScope } from "@/hooks/use-project-scope";
 import { ApiClientError, documentsApi, filesApi } from "@/services/api";
 import { useUIStore } from "@/stores/ui-store";
 
+const ACTIVE_PROCESSING_STATUSES = new Set([
+  "queued",
+  "pending",
+  "processing",
+  "validating",
+  "extracting",
+  "chunking",
+  "embedding",
+  "indexing",
+  "running",
+]);
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -60,14 +72,20 @@ export default function FilesPage() {
         search: search.trim() || undefined,
       }),
     enabled: Boolean(activeProjectId),
-    refetchInterval: 4000,
+    refetchInterval: (query) =>
+      query.state.data?.some((f) => ACTIVE_PROCESSING_STATUSES.has(f.processing_status))
+        ? 4000
+        : false,
   });
 
   const jobsQuery = useQuery({
     queryKey: ["file-jobs", selectedFileId],
     queryFn: () => filesApi.jobs(selectedFileId!),
     enabled: Boolean(selectedFileId),
-    refetchInterval: 3000,
+    refetchInterval: (query) =>
+      query.state.data?.some((j) => ACTIVE_PROCESSING_STATUSES.has(j.status))
+        ? 3000
+        : false,
   });
 
   const versionsQuery = useQuery({
@@ -80,7 +98,10 @@ export default function FilesPage() {
     queryKey: ["documents", activeProjectId],
     queryFn: () => documentsApi.list(activeProjectId || undefined),
     enabled: Boolean(activeProjectId),
-    refetchInterval: 5000,
+    refetchInterval: (query) =>
+      query.state.data?.some((d) => ACTIVE_PROCESSING_STATUSES.has(d.status))
+        ? 5000
+        : false,
   });
 
   const selectedDoc = (docsQuery.data || []).find((d) => d.file_id === selectedFileId) || null;

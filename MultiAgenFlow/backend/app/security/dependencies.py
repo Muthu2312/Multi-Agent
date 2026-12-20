@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.database import get_db_session, set_tenant_rls_context
 from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.models.identity import APIKey, Permission, Role, RolePermission, Tenant, User, UserRole
@@ -19,6 +21,25 @@ from app.observability.logging import set_log_context
 from app.security.crypto import decode_token, hash_token
 
 _bearer_scheme = HTTPBearer(auto_error=False)
+_AUTH_CACHE_TTL_SECONDS = 30.0
+_AUTH_CACHE_MAX_ENTRIES = 2048
+_auth_user_cache: dict[tuple[str, str, str], tuple[float, CurrentUser]] = {}
+
+
+def clear_auth_cache() -> None:
+    """Clear the short-TTL JWT authentication cache."""
+    _auth_user_cache.clear()
+
+
+def invalidate_user_auth_cache(user_id: str, tenant_id: str | None = None) -> None:
+    """Evict cached auth state for a user (e.g., after role or status updates)."""
+    stale_keys = [
+        key
+        for key in _auth_user_cache
+        if key[1] == user_id and (tenant_id is None or key[2] == tenant_id)
+    ]
+    for key in stale_keys:
+        _auth_user_cache.pop(key, None)
 
 
 @dataclass
@@ -72,10 +93,90 @@ async def get_current_user(
         tenant_id = payload.get("tid")
         if not user_id or not tenant_id:
             raise AuthenticationError("Invalid token claims.")
-        res = await session.execute(
-            select(User).where(User.id == user_id, User.tenant_id == tenant_id)
+
+        db_key = get_settings().database_url
+        cache_key = (db_key, str(user_id), str(tenant_id))
+        now = time.monotonic()
+        cached_entry = _auth_user_cache.get(cache_key)
+        if cached_entry is not None and cached_entry[0] > now:
+            cached_user = cached_entry[1]
+            await set_tenant_rls_context(session, cached_user.tenant_id)
+            set_log_context(
+                correlation_id=request.headers.get("X-Correlation-ID", ""),
+                tenant_id=cached_user.tenant_id,
+                user_id=cached_user.user_id,
+            )
+            return CurrentUser(
+                user_id=cached_user.user_id,
+                tenant_id=cached_user.tenant_id,
+                tenant_name=cached_user.tenant_name,
+                tenant_slug=cached_user.tenant_slug,
+                email=cached_user.email,
+                full_name=cached_user.full_name,
+                is_superuser=cached_user.is_superuser,
+                roles=list(cached_user.roles),
+                permissions=set(cached_user.permissions),
+            )
+
+        stmt = (
+            select(User, Tenant, Role.name, Permission.code)
+            .join(Tenant, Tenant.id == User.tenant_id)
+            .outerjoin(UserRole, UserRole.user_id == User.id)
+            .outerjoin(Role, UserRole.role_id == Role.id)
+            .outerjoin(RolePermission, RolePermission.role_id == Role.id)
+            .outerjoin(Permission, RolePermission.permission_id == Permission.id)
+            .where(User.id == user_id, User.tenant_id == tenant_id)
         )
-        user = res.scalar_one_or_none()
+        rows = (await session.execute(stmt)).all()
+        if not rows:
+            raise AuthenticationError("User account is inactive or not found.", code="INACTIVE_USER")
+
+        user_row, tenant_row = rows[0][0], rows[0][1]
+        if not user_row.is_active:
+            raise AuthenticationError("User account is inactive or not found.", code="INACTIVE_USER")
+        if tenant_row.status != "active":
+            raise AuthenticationError("Tenant is inactive or unavailable.", code="INACTIVE_TENANT")
+
+        roles_set: set[str] = set()
+        perms_set: set[str] = set()
+        for _, _, role_name, perm_code in rows:
+            if role_name:
+                roles_set.add(role_name)
+            if perm_code:
+                perms_set.add(perm_code)
+
+        current_user = CurrentUser(
+            user_id=user_row.id,
+            tenant_id=tenant_row.id,
+            tenant_name=tenant_row.name,
+            tenant_slug=tenant_row.slug,
+            email=user_row.email,
+            full_name=user_row.full_name,
+            is_superuser=user_row.is_superuser,
+            roles=sorted(roles_set),
+            permissions=perms_set,
+        )
+        if len(_auth_user_cache) >= _AUTH_CACHE_MAX_ENTRIES:
+            _auth_user_cache.clear()
+        _auth_user_cache[cache_key] = (now + _AUTH_CACHE_TTL_SECONDS, current_user)
+
+        await set_tenant_rls_context(session, tenant_row.id)
+        set_log_context(
+            correlation_id=request.headers.get("X-Correlation-ID", ""),
+            tenant_id=tenant_row.id,
+            user_id=user_row.id,
+        )
+        return CurrentUser(
+            user_id=current_user.user_id,
+            tenant_id=current_user.tenant_id,
+            tenant_name=current_user.tenant_name,
+            tenant_slug=current_user.tenant_slug,
+            email=current_user.email,
+            full_name=current_user.full_name,
+            is_superuser=current_user.is_superuser,
+            roles=list(current_user.roles),
+            permissions=set(current_user.permissions),
+        )
     elif x_api_key:
         key_hash = hash_token(x_api_key)
         key_res = await session.execute(

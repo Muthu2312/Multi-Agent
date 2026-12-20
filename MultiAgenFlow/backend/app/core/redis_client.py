@@ -39,28 +39,21 @@ async def check_redis_health() -> tuple[bool, str]:
 
 
 async def check_rate_limit(key: str, limit: int, window_seconds: int = 60) -> tuple[bool, int]:
-    """Sliding-window rate limiter using Redis, falling back to in-memory in isolated local dev."""
-    global _redis_backoff_until
+    """Fast in-memory sliding-window rate limiter on the HTTP hot path (zero WAN Redis RTT)."""
     now = time.time()
-    if now >= _redis_backoff_until:
-        try:
-            client = get_redis_client()
-            pipe = client.pipeline()
-            window_start = now - window_seconds
-            redis_key = f"ratelimit:{key}"
-            pipe.zremrangebyscore(redis_key, 0, window_start)
-            pipe.zadd(redis_key, {f"{now}": now})
-            pipe.zcard(redis_key)
-            pipe.expire(redis_key, window_seconds)
-            results = await pipe.execute()
-            count = int(results[2])
-            remaining = max(0, limit - count)
-            return count <= limit, remaining
-        except Exception:
-            _redis_backoff_until = now + 30.0
-
-    bucket = [ts for ts in _in_memory_rate_buckets[key] if ts > now - window_seconds]
+    cutoff = now - window_seconds
+    bucket = [ts for ts in _in_memory_rate_buckets[key] if ts > cutoff]
     bucket.append(now)
     _in_memory_rate_buckets[key] = bucket
+
+    # Periodically prune idle IP buckets to bound memory.
+    if len(_in_memory_rate_buckets) > 2048:
+        stale_keys = [
+            k for k, timestamps in _in_memory_rate_buckets.items()
+            if not timestamps or timestamps[-1] <= cutoff
+        ]
+        for stale in stale_keys:
+            _in_memory_rate_buckets.pop(stale, None)
+
     count = len(bucket)
     return count <= limit, max(0, limit - count)

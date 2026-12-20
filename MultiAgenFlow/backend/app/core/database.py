@@ -95,12 +95,20 @@ def get_engine() -> AsyncEngine:
     if _engine is None:
         settings = get_settings()
         clean_url, connect_args = prepare_async_engine_config(settings.database_url)
-        _engine = create_async_engine(
-            clean_url,
-            echo=False,
-            pool_pre_ping=True,
-            connect_args=connect_args,
-        )
+        engine_kwargs: dict[str, Any] = {
+            "echo": False,
+            "connect_args": connect_args,
+        }
+        if not clean_url.startswith("sqlite"):
+            # Skip per-checkout SELECT 1 pre-ping over WAN; recycle pooled connections cleanly instead.
+            engine_kwargs.update(
+                pool_pre_ping=False,
+                pool_size=10,
+                max_overflow=10,
+                pool_recycle=180,
+                pool_timeout=30,
+            )
+        _engine = create_async_engine(clean_url, **engine_kwargs)
     return _engine
 
 
@@ -121,6 +129,12 @@ def reset_db_engine() -> None:
     global _engine, _session_factory
     _engine = None
     _session_factory = None
+    try:
+        from app.security.dependencies import clear_auth_cache
+
+        clear_auth_cache()
+    except Exception:
+        pass
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
