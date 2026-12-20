@@ -7,6 +7,7 @@ import {
   Bot,
   FileSpreadsheet,
   FileText,
+  Settings2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -73,19 +74,36 @@ export function StudioFlowNode({ id, data, selected }: NodeProps) {
             </p>
           </div>
         </div>
-        {nodeData.onDelete ? (
-          <button
-            type="button"
-            title="Remove node"
-            onClick={(e) => {
-              e.stopPropagation();
-              nodeData.onDelete?.(id);
-            }}
-            className="rounded p-1 text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-red-500/15 hover:text-red-400 group-hover:opacity-100"
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-        ) : null}
+        <div className="flex items-center gap-0.5 shrink-0">
+          {nodeData.onConfigure ? (
+            <button
+              type="button"
+              title="Configure node"
+              aria-label={`Configure ${nodeData.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                nodeData.onConfigure?.(id);
+              }}
+              className="rounded p-1 text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-blue-500/15 hover:text-blue-400 group-hover:opacity-100"
+            >
+              <Settings2 className="h-3 w-3" />
+            </button>
+          ) : null}
+          {nodeData.onDelete ? (
+            <button
+              type="button"
+              title="Remove node"
+              aria-label={`Remove ${nodeData.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                nodeData.onDelete?.(id);
+              }}
+              className="rounded p-1 text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-red-500/15 hover:text-red-400 group-hover:opacity-100"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-2.5 flex items-center justify-between gap-1 rounded-md bg-[var(--surface-muted)] px-2 py-1 text-[10px]">

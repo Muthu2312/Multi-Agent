@@ -45,6 +45,7 @@ export interface StudioNodeData extends Record<string, unknown> {
   defaultInputExpr?: string;
   execStatus?: string;
   execMeta?: string;
+  onConfigure?: (nodeId: string) => void;
   onDelete?: (nodeId: string) => void;
 }
 

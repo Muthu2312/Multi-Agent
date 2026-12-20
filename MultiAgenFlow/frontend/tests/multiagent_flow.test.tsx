@@ -96,20 +96,21 @@ function withProviders(ui: React.ReactNode) {
 }
 
 describe("Multi-Agent Flow Visual Studio UI", () => {
-  it("renders PDF -> Guardrails -> Summarizer -> Extractor -> Excel stages and tabs", async () => {
+  it("renders wide drag-and-drop Studio canvas without docked right tabs, and opens node editor modal on configure", async () => {
     useUIStore.setState({ activeWorkspaceId: "w1", activeProjectId: "p1" });
     render(withProviders(<MultiAgentFlowPage />));
 
     expect(screen.getByText("Multi-Agent Flow Studio")).toBeInTheDocument();
-    expect((await screen.findAllByText(/vendor_contract\.pdf/)).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Run Multi-Agent Flow")).toBeInTheDocument();
+    expect(screen.queryByText("Input from Previous Node")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Guard/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure First-Layer Guardrails" }));
     expect(screen.getByText("First-Layer Document Guardrails")).toBeInTheDocument();
     expect(screen.getByText("Input from Previous Node")).toBeInTheDocument();
     expect(screen.getByText("{{prev.text}}")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
-    fireEvent.click(screen.getByRole("button", { name: /Excel/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Configure Excel Export Tool" }));
     expect(screen.getByText("Tool — Export to Excel (.xlsx)")).toBeInTheDocument();
     expect(screen.getByText("{{prev.answer}}")).toBeInTheDocument();
   });

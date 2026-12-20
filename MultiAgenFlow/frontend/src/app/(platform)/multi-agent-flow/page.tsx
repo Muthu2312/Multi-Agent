@@ -19,21 +19,17 @@ import {
 import "@xyflow/react/dist/style.css";
 import {
   ArrowRight,
-  Bot,
   Download,
-  FileSpreadsheet,
-  FileText,
   GripVertical,
   Link2,
   Play,
   Plus,
   RotateCcw,
   Save,
-  ShieldCheck,
-  Sparkles,
   Trash2,
   Unlink,
   UploadCloud,
+  X,
 } from "lucide-react";
 import {
   Badge,
@@ -88,8 +84,9 @@ export default function MultiAgentFlowPage() {
   );
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(defaultTemplate.edges);
 
-  const [selectedNodeId, setSelectedNodeId] = useState<string>("pdf_1");
-  const [viewMode, setViewMode] = useState<"node" | "results">("node");
+  const [selectedNodeId, setSelectedNodeId] = useState<string>("");
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [resultsOpen, setResultsOpen] = useState(false);
   const [flowName, setFlowName] = useState("PDF Guardrail -> Summarize -> Excel Flow");
   const [savedWorkflowId, setSavedWorkflowId] = useState<string | null>(null);
   const [lastExecution, setLastExecution] = useState<ExecutionItem | null>(null);
@@ -132,9 +129,15 @@ export default function MultiAgentFlowPage() {
       setNodes((prev) => prev.filter((n) => n.id !== nodeId));
       setEdges((prev) => prev.filter((e) => e.source !== nodeId && e.target !== nodeId));
       setSelectedNodeId((curr) => (curr === nodeId ? "" : curr));
+      setEditingNodeId((curr) => (curr === nodeId ? null : curr));
     },
     [setNodes, setEdges]
   );
+
+  const openNodeEditor = useCallback((nodeId: string) => {
+    setSelectedNodeId(nodeId);
+    setEditingNodeId(nodeId);
+  }, []);
 
   const updateNodeConfig = useCallback(
     (nodeId: string, patch: Partial<StudioNodeConfig>) => {
@@ -165,16 +168,18 @@ export default function MultiAgentFlowPage() {
   );
 
   const addNodeToCanvas = useCallback(
-    (kind: StudioNodeKind, position?: { x: number; y: number }) => {
+    (kind: StudioNodeKind, position?: { x: number; y: number }, openEditor = false) => {
       const existingIds = new Set(nodes.map((n) => n.id));
       const pos = position || {
-        x: 90 + (nodes.length % 4) * 190,
-        y: 85 + Math.floor(nodes.length / 4) * 155,
+        x: 90 + (nodes.length % 4) * 210,
+        y: 85 + Math.floor(nodes.length / 4) * 160,
       };
       const created = createStudioNode(kind, pos, existingIds);
       setNodes((prev) => [...prev, created]);
       setSelectedNodeId(created.id);
-      setViewMode("node");
+      if (openEditor) {
+        setEditingNodeId(created.id);
+      }
       return created;
     },
     [nodes, setNodes]
@@ -212,7 +217,7 @@ export default function MultiAgentFlowPage() {
         y: Math.max(20, event.clientY - bounds.top - 30),
       };
     }
-    addNodeToCanvas(kind, position);
+    addNodeToCanvas(kind, position, true);
   };
 
   const onConnect = useCallback(
@@ -229,7 +234,6 @@ export default function MultiAgentFlowPage() {
           eds
         )
       );
-      // Automatically update target node's default upstream expression to match the newly wired node
       if (sourceNode) {
         const autoExpr = preferredOutputExprForKind(sourceNode.data.kind);
         setNodes((prev) =>
@@ -253,7 +257,6 @@ export default function MultiAgentFlowPage() {
     [nodes, setEdges, setNodes]
   );
 
-  // Enrich nodes cleanly for rendering without mutating React Flow position state
   const renderedNodes = useMemo<Node<StudioNodeData>[]>(() => {
     const nodeTitleById = new Map(nodes.map((n) => [n.id, n.data.title]));
     const filesById = new Map((filesQuery.data || []).map((f) => [f.id, f.filename]));
@@ -280,17 +283,28 @@ export default function MultiAgentFlowPage() {
       const step = stepsByNodeKey.get(n.id);
       return {
         ...n,
-        selected: viewMode === "node" && n.id === selectedNodeId,
+        selected: n.id === selectedNodeId || n.id === editingNodeId,
         data: {
           ...n.data,
           subtitle: dynamicSubtitle,
           upstreamLabels,
           execStatus: step?.status,
+          onConfigure: openNodeEditor,
           onDelete: deleteNode,
         },
       };
     });
-  }, [nodes, edges, filesQuery.data, fallbackFileId, lastExecution, selectedNodeId, viewMode, deleteNode]);
+  }, [
+    nodes,
+    edges,
+    filesQuery.data,
+    fallbackFileId,
+    lastExecution,
+    selectedNodeId,
+    editingNodeId,
+    openNodeEditor,
+    deleteNode,
+  ]);
 
   const renderedEdges = useMemo(
     () =>
@@ -302,29 +316,35 @@ export default function MultiAgentFlowPage() {
     [edges]
   );
 
-  const selectedNode = useMemo(
-    () => nodes.find((n) => n.id === selectedNodeId) || nodes[0] || null,
-    [nodes, selectedNodeId]
+  const editingNode = useMemo(
+    () => (editingNodeId ? nodes.find((n) => n.id === editingNodeId) || null : null),
+    [nodes, editingNodeId]
   );
 
   const upstreamConnections = useMemo(() => {
-    if (!selectedNode) return [];
+    if (!editingNode) return [];
     return edges
-      .filter((e) => e.target === selectedNode.id)
+      .filter((e) => e.target === editingNode.id)
       .map((edge) => {
         const sourceNode = nodes.find((n) => n.id === edge.source);
         const step = lastExecution?.steps.find((s) => s.node_key === edge.source) || null;
         return { edge, sourceNode, step };
       })
-      .filter((item): item is { edge: Edge; sourceNode: Node<StudioNodeData>; step: NonNullable<ExecutionItem["steps"]>[number] | null } =>
-        Boolean(item.sourceNode)
+      .filter(
+        (
+          item
+        ): item is {
+          edge: Edge;
+          sourceNode: Node<StudioNodeData>;
+          step: NonNullable<ExecutionItem["steps"]>[number] | null;
+        } => Boolean(item.sourceNode)
       );
-  }, [selectedNode, edges, nodes, lastExecution]);
+  }, [editingNode, edges, nodes, lastExecution]);
 
-  const selectedNodeStep = useMemo(() => {
-    if (!selectedNode || !lastExecution) return null;
-    return lastExecution.steps.find((s) => s.node_key === selectedNode.id) || null;
-  }, [selectedNode, lastExecution]);
+  const editingNodeStep = useMemo(() => {
+    if (!editingNode || !lastExecution) return null;
+    return lastExecution.steps.find((s) => s.node_key === editingNode.id) || null;
+  }, [editingNode, lastExecution]);
 
   const uploadPdfMut = useMutation({
     mutationFn: async (file: File) => {
@@ -341,8 +361,8 @@ export default function MultiAgentFlowPage() {
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["files"] });
-      if (selectedNode && selectedNode.data.kind === "pdf") {
-        updateNodeConfig(selectedNode.id, { fileId: res.id });
+      if (editingNode && editingNode.data.kind === "pdf") {
+        updateNodeConfig(editingNode.id, { fileId: res.id });
       }
       pushToast({ title: `Uploaded & parsed ${res.filename}`, variant: "success" });
     },
@@ -474,7 +494,8 @@ export default function MultiAgentFlowPage() {
         execute_async: true,
       });
       setLastExecution(exec);
-      setViewMode("results");
+      setEditingNodeId(null);
+      setResultsOpen(true);
 
       const deadline = Date.now() + 300_000;
       while (
@@ -492,7 +513,7 @@ export default function MultiAgentFlowPage() {
       queryClient.invalidateQueries({ queryKey: ["files"] });
       if (exec) {
         setLastExecution(exec);
-        setViewMode("results");
+        setResultsOpen(true);
         pushToast({
           title: `Flow ${exec.status}`,
           description:
@@ -511,17 +532,6 @@ export default function MultiAgentFlowPage() {
       });
     },
   });
-
-  // Helper to jump to a node of a given kind (for top quick-stage bar & existing test ergonomics)
-  const focusStageKind = (kind: StudioNodeKind) => {
-    setViewMode("node");
-    const match = nodes.find((n) => n.data.kind === kind);
-    if (match) {
-      setSelectedNodeId(match.id);
-    } else {
-      addNodeToCanvas(kind);
-    }
-  };
 
   const guardSteps = (lastExecution?.steps || []).filter((s) => s.node_type === "guardrail");
   const excelSteps = (lastExecution?.steps || []).filter(
@@ -550,11 +560,11 @@ export default function MultiAgentFlowPage() {
                 {lastExecution.status}
               </Badge>
             ) : (
-              <Badge tone="info">Drag & Connect · n8n-Style Data Flow</Badge>
+              <Badge tone="info">Drag & Connect · n8n-Style Studio</Badge>
             )}
           </div>
           <p className="text-xs text-[var(--muted-foreground)]">
-            Drag blocks onto the studio canvas, connect handles left-to-right, and pass data automatically from each previous node.
+            Drag blocks onto the studio canvas, wire outputs to inputs, and double-click any node to configure upstream data.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -571,8 +581,8 @@ export default function MultiAgentFlowPage() {
               const tpl = createDefaultStudioTemplate();
               setNodes(tpl.nodes);
               setEdges(tpl.edges);
-              setSelectedNodeId("pdf_1");
-              setViewMode("node");
+              setSelectedNodeId("");
+              setEditingNodeId(null);
             }}
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -585,12 +595,22 @@ export default function MultiAgentFlowPage() {
               setNodes([]);
               setEdges([]);
               setSelectedNodeId("");
+              setEditingNodeId(null);
               setLastExecution(null);
             }}
           >
             <Trash2 className="h-3.5 w-3.5" />
             Clear
           </Button>
+          {lastExecution ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setResultsOpen(true)}
+            >
+              View Results
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="secondary"
@@ -645,15 +665,15 @@ export default function MultiAgentFlowPage() {
           </CardContent>
         </Card>
 
-        {/* Center Canvas: React Flow Drag/Drop & Edge Connections */}
-        <Card className="lg:col-span-6 overflow-hidden">
+        {/* Full-Width n8n Studio Canvas */}
+        <Card className="lg:col-span-10 overflow-hidden">
           <CardHeader className="border-b border-[var(--border)] py-3">
             <div className="flex items-center justify-between">
               <CardTitle>
                 Pipeline Graph ({nodes.length} nodes · {edges.length} connections)
               </CardTitle>
               <span className="text-[11px] text-[var(--muted-foreground)]">
-                Drag from right ● to left ● to connect
+                Drag from right ● to left ● to connect · Double-click any node to configure
               </span>
             </div>
           </CardHeader>
@@ -662,7 +682,7 @@ export default function MultiAgentFlowPage() {
             onDragOver={handleCanvasDragOver}
             onDrop={handleCanvasDrop}
             data-testid="studio-flow-canvas"
-            className="h-[540px] w-full"
+            className="h-[600px] w-full"
           >
             <ReactFlow<Node<StudioNodeData>, Edge>
               nodes={renderedNodes}
@@ -674,10 +694,8 @@ export default function MultiAgentFlowPage() {
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
-              onNodeClick={(_e, node) => {
-                setSelectedNodeId(node.id);
-                setViewMode("node");
-              }}
+              onNodeClick={(_e, node) => setSelectedNodeId(node.id)}
+              onNodeDoubleClick={(_e, node) => openNodeEditor(node.id)}
               deleteKeyCode={["Backspace", "Delete"]}
               fitView
               fitViewOptions={{ padding: 0.25 }}
@@ -689,169 +707,156 @@ export default function MultiAgentFlowPage() {
             </ReactFlow>
           </div>
         </Card>
+      </div>
 
-        {/* Right Inspector: n8n-style Previous Node Data + Node Config + Results */}
-        <Card className="lg:col-span-4">
-          <CardHeader className="border-b border-[var(--border)] pb-3">
-            <div className="grid grid-cols-6 gap-1 text-[11px]">
-              {[
-                { key: "pdf" as const, label: "PDF", icon: FileText },
-                { key: "guardrail" as const, label: "Guard", icon: ShieldCheck },
-                { key: "summarizer" as const, label: "Sum", icon: Sparkles },
-                { key: "extractor" as const, label: "Extract", icon: Bot },
-                { key: "excel" as const, label: "Excel", icon: FileSpreadsheet },
-              ].map((t) => {
-                const Icon = t.icon;
-                const active = viewMode === "node" && selectedNode?.data.kind === t.key;
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => focusStageKind(t.key)}
-                    className={`flex flex-col items-center gap-1 rounded-lg py-1.5 font-medium transition-colors ${
-                      active
-                        ? "bg-blue-600 text-white"
-                        : "text-[var(--muted-foreground)] hover:bg-[var(--surface-muted)]"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {t.label}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setViewMode("results")}
-                className={`flex flex-col items-center gap-1 rounded-lg py-1.5 font-medium transition-colors ${
-                  viewMode === "results"
-                    ? "bg-blue-600 text-white"
-                    : "text-[var(--muted-foreground)] hover:bg-[var(--surface-muted)]"
-                }`}
-              >
-                <Play className="h-3.5 w-3.5" />
-                Result
-              </button>
+      {/* n8n-style Pop-up Node Editor Modal (opens only when double-clicking / configuring a node) */}
+      {editingNode ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => setEditingNodeId(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] px-5 py-3.5">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span
+                  style={{ backgroundColor: editingNode.data.accent }}
+                  className="h-3 w-3 rounded-full shrink-0"
+                />
+                <Input
+                  value={editingNode.data.title}
+                  onChange={(e) => updateNodeTitle(editingNode.id, e.target.value)}
+                  className="h-8 max-w-sm text-xs font-semibold"
+                  aria-label="Node Title"
+                />
+                <Badge tone="neutral">{editingNode.id}</Badge>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-red-400"
+                  onClick={() => deleteNode(editingNode.id)}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete Node
+                </Button>
+                <Button size="sm" onClick={() => setEditingNodeId(null)}>
+                  Done
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setEditingNodeId(null)}
+                  aria-label="Close node editor"
+                  className="rounded-lg p-1 text-[var(--muted-foreground)] hover:bg-[var(--surface-muted)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-          </CardHeader>
 
-          <CardContent className="space-y-4 pt-4 text-xs max-h-[540px] overflow-y-auto">
-            {viewMode === "node" && selectedNode ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <Input
-                    value={selectedNode.data.title}
-                    onChange={(e) => updateNodeTitle(selectedNode.id, e.target.value)}
-                    className="h-8 text-xs font-semibold"
-                    aria-label="Node Title"
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-red-400 shrink-0"
-                    onClick={() => deleteNode(selectedNode.id)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+            <div className="grid gap-4 p-5 md:grid-cols-12 max-h-[75vh] overflow-y-auto text-xs">
+              {/* Left Pane: Input from Previous Node */}
+              <div className="md:col-span-5 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-semibold text-sky-400">
+                    <Link2 className="h-3.5 w-3.5" />
+                    Input from Previous Node
+                  </span>
+                  <Badge tone={upstreamConnections.length > 0 ? "success" : "neutral"}>
+                    {upstreamConnections.length} connected
+                  </Badge>
                 </div>
 
-                {/* n8n-style Previous Node Input Data Box */}
-                <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 font-semibold text-sky-400">
-                      <Link2 className="h-3.5 w-3.5" />
-                      Input from Previous Node
-                    </span>
-                    <Badge tone={upstreamConnections.length > 0 ? "success" : "neutral"}>
-                      {upstreamConnections.length} connected
-                    </Badge>
-                  </div>
-
-                  {upstreamConnections.length === 0 ? (
-                    <p className="text-[11px] text-[var(--muted-foreground)]">
-                      {selectedNode.data.kind === "pdf"
-                        ? "Entry node — reads the selected or uploaded document."
-                        : "No previous node connected yet. Drag a wire from an upstream node's right handle into this node's left handle."}
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {upstreamConnections.map(({ edge, sourceNode, step }) => {
-                        const meta = getCatalogMeta(sourceNode.data.kind);
-                        return (
-                          <div
-                            key={edge.id}
-                            className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2 space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="flex items-center gap-1 font-medium text-emerald-400 truncate">
-                                <ArrowRight className="h-3 w-3 shrink-0" />
-                                {sourceNode.data.title} ({sourceNode.id})
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEdges((prev) => prev.filter((item) => item.id !== edge.id))
-                                }
-                                title="Disconnect wire"
-                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-red-400 hover:bg-red-500/15"
-                              >
-                                <Unlink className="h-2.5 w-2.5" />
-                                Unlink
-                              </button>
-                            </div>
-                            <div className="flex flex-wrap gap-1">
-                              {meta.outputFields.map((field) => {
-                                const expr = `{{prev.${field}}}`;
-                                return (
-                                  <button
-                                    key={field}
-                                    type="button"
-                                    onClick={() =>
-                                      updateNodeConfig(selectedNode.id, { inputExpr: expr })
-                                    }
-                                    className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:border-blue-500"
-                                  >
-                                    {expr}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            {step?.output_payload_json ? (
-                              <pre className="max-h-20 overflow-auto rounded bg-[var(--bg)] p-1.5 text-[10px] text-[var(--muted-foreground)]">
-                                {JSON.stringify(step.output_payload_json, null, 2)}
-                              </pre>
-                            ) : null}
+                {upstreamConnections.length === 0 ? (
+                  <p className="text-[11px] text-[var(--muted-foreground)]">
+                    {editingNode.data.kind === "pdf"
+                      ? "Entry node — reads the selected or uploaded document."
+                      : "No previous node connected yet. Drag a wire from an upstream node's right handle into this node's left handle."}
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {upstreamConnections.map(({ edge, sourceNode, step }) => {
+                      const meta = getCatalogMeta(sourceNode.data.kind);
+                      return (
+                        <div
+                          key={edge.id}
+                          className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1 font-medium text-emerald-400 truncate">
+                              <ArrowRight className="h-3 w-3 shrink-0" />
+                              {sourceNode.data.title} ({sourceNode.id})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEdges((prev) => prev.filter((item) => item.id !== edge.id))
+                              }
+                              title="Disconnect wire"
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-red-400 hover:bg-red-500/15"
+                            >
+                              <Unlink className="h-2.5 w-2.5" />
+                              Unlink
+                            </button>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          <div className="flex flex-wrap gap-1">
+                            {meta.outputFields.map((field) => {
+                              const expr = `{{prev.${field}}}`;
+                              return (
+                                <button
+                                  key={field}
+                                  type="button"
+                                  onClick={() =>
+                                    updateNodeConfig(editingNode.id, { inputExpr: expr })
+                                  }
+                                  className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:border-blue-500"
+                                >
+                                  {expr}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {step?.output_payload_json ? (
+                            <pre className="max-h-32 overflow-auto rounded bg-[var(--bg)] p-2 text-[10px] text-[var(--muted-foreground)]">
+                              {JSON.stringify(step.output_payload_json, null, 2)}
+                            </pre>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-                  {selectedNode.data.kind !== "pdf" ? (
-                    <div>
-                      <label className="text-[10px] text-[var(--muted-foreground)]">
-                        Upstream Data Expression (passed automatically from previous node)
-                      </label>
-                      <Input
-                        value={selectedNode.data.config.inputExpr || ""}
-                        onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { inputExpr: e.target.value })
-                        }
-                        placeholder="{{prev.answer}} or {{prev.clean_text}}"
-                        className="mt-1 h-8 font-mono text-[11px]"
-                      />
-                    </div>
-                  ) : null}
-                </div>
+                {editingNode.data.kind !== "pdf" ? (
+                  <div>
+                    <label className="text-[10px] text-[var(--muted-foreground)]">
+                      Upstream Data Expression (passed automatically from previous node)
+                    </label>
+                    <Input
+                      value={editingNode.data.config.inputExpr || ""}
+                      onChange={(e) =>
+                        updateNodeConfig(editingNode.id, { inputExpr: e.target.value })
+                      }
+                      placeholder="{{prev.answer}} or {{prev.clean_text}}"
+                      className="mt-1 h-8 font-mono text-[11px]"
+                    />
+                  </div>
+                ) : null}
+              </div>
 
-                {/* Node-specific Configuration */}
-                {selectedNode.data.kind === "pdf" ? (
+              {/* Right Pane: Node Parameters + Latest Output */}
+              <div className="md:col-span-7 space-y-4">
+                {editingNode.data.kind === "pdf" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">Select Existing PDF / Document</p>
                     <select
                       aria-label="Select Source Document"
-                      value={selectedNode.data.config.fileId || fallbackFileId}
+                      value={editingNode.data.config.fileId || fallbackFileId}
                       onChange={(e) =>
-                        updateNodeConfig(selectedNode.id, { fileId: e.target.value })
+                        updateNodeConfig(editingNode.id, { fileId: e.target.value })
                       }
                       className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs"
                     >
@@ -890,15 +895,15 @@ export default function MultiAgentFlowPage() {
                   </div>
                 ) : null}
 
-                {selectedNode.data.kind === "guardrail" ? (
+                {editingNode.data.kind === "guardrail" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">First-Layer Document Guardrails</p>
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={selectedNode.data.config.checkInjection ?? true}
+                        checked={editingNode.data.config.checkInjection ?? true}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { checkInjection: e.target.checked })
+                          updateNodeConfig(editingNode.id, { checkInjection: e.target.checked })
                         }
                       />
                       <span>Block / Filter Prompt Injection Directives</span>
@@ -906,9 +911,9 @@ export default function MultiAgentFlowPage() {
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={selectedNode.data.config.checkSecrets ?? true}
+                        checked={editingNode.data.config.checkSecrets ?? true}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { checkSecrets: e.target.checked })
+                          updateNodeConfig(editingNode.id, { checkSecrets: e.target.checked })
                         }
                       />
                       <span>Detect & Redact API Keys / Bearer Secrets</span>
@@ -916,9 +921,9 @@ export default function MultiAgentFlowPage() {
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={selectedNode.data.config.checkPii ?? true}
+                        checked={editingNode.data.config.checkPii ?? true}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { checkPii: e.target.checked })
+                          updateNodeConfig(editingNode.id, { checkPii: e.target.checked })
                         }
                       />
                       <span>Detect & Redact PII (Emails, SSNs, Phones)</span>
@@ -930,9 +935,9 @@ export default function MultiAgentFlowPage() {
                       </label>
                       <select
                         aria-label="Guardrail Action"
-                        value={selectedNode.data.config.guardAction || "redact"}
+                        value={editingNode.data.config.guardAction || "redact"}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, {
+                          updateNodeConfig(editingNode.id, {
                             guardAction: e.target.value as "redact" | "block",
                           })
                         }
@@ -951,9 +956,9 @@ export default function MultiAgentFlowPage() {
                         type="number"
                         min={1000}
                         max={100000}
-                        value={selectedNode.data.config.maxChars || 24000}
+                        value={editingNode.data.config.maxChars || 24000}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, {
+                          updateNodeConfig(editingNode.id, {
                             maxChars: Number(e.target.value) || 24000,
                           })
                         }
@@ -962,14 +967,14 @@ export default function MultiAgentFlowPage() {
                   </div>
                 ) : null}
 
-                {selectedNode.data.kind === "summarizer" ? (
+                {editingNode.data.kind === "summarizer" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">Agent 1 — Document Summarizer</p>
                     <select
                       aria-label="Summarizer Agent"
-                      value={selectedNode.data.config.agentId || ""}
+                      value={editingNode.data.config.agentId || ""}
                       onChange={(e) =>
-                        updateNodeConfig(selectedNode.id, { agentId: e.target.value })
+                        updateNodeConfig(editingNode.id, { agentId: e.target.value })
                       }
                       className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs"
                     >
@@ -981,16 +986,16 @@ export default function MultiAgentFlowPage() {
                       ))}
                     </select>
 
-                    {!selectedNode.data.config.agentId ? (
+                    {!editingNode.data.config.agentId ? (
                       <div>
                         <label className="text-[11px] text-[var(--muted-foreground)]">
                           Chat Model
                         </label>
                         <select
                           aria-label="Flow Chat Model"
-                          value={selectedNode.data.config.modelId || fallbackModelId}
+                          value={editingNode.data.config.modelId || fallbackModelId}
                           onChange={(e) =>
-                            updateNodeConfig(selectedNode.id, { modelId: e.target.value })
+                            updateNodeConfig(editingNode.id, { modelId: e.target.value })
                           }
                           className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs"
                         >
@@ -1009,23 +1014,23 @@ export default function MultiAgentFlowPage() {
                       </label>
                       <textarea
                         className="mt-1 h-24 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs"
-                        value={selectedNode.data.config.prompt || ""}
+                        value={editingNode.data.config.prompt || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { prompt: e.target.value })
+                          updateNodeConfig(editingNode.id, { prompt: e.target.value })
                         }
                       />
                     </div>
                   </div>
                 ) : null}
 
-                {selectedNode.data.kind === "extractor" ? (
+                {editingNode.data.kind === "extractor" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">Agent 2 — Structured Excel Extractor</p>
                     <select
                       aria-label="Extractor Agent"
-                      value={selectedNode.data.config.agentId || ""}
+                      value={editingNode.data.config.agentId || ""}
                       onChange={(e) =>
-                        updateNodeConfig(selectedNode.id, { agentId: e.target.value })
+                        updateNodeConfig(editingNode.id, { agentId: e.target.value })
                       }
                       className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs"
                     >
@@ -1041,9 +1046,9 @@ export default function MultiAgentFlowPage() {
                         Excel Columns Hint
                       </label>
                       <Input
-                        value={selectedNode.data.config.columnsHint || ""}
+                        value={editingNode.data.config.columnsHint || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { columnsHint: e.target.value })
+                          updateNodeConfig(editingNode.id, { columnsHint: e.target.value })
                         }
                       />
                     </div>
@@ -1053,16 +1058,16 @@ export default function MultiAgentFlowPage() {
                       </label>
                       <textarea
                         className="mt-1 h-24 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs"
-                        value={selectedNode.data.config.prompt || ""}
+                        value={editingNode.data.config.prompt || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { prompt: e.target.value })
+                          updateNodeConfig(editingNode.id, { prompt: e.target.value })
                         }
                       />
                     </div>
                   </div>
                 ) : null}
 
-                {selectedNode.data.kind === "excel" ? (
+                {editingNode.data.kind === "excel" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">Tool — Export to Excel (.xlsx)</p>
                     <div>
@@ -1070,9 +1075,9 @@ export default function MultiAgentFlowPage() {
                         Output Filename
                       </label>
                       <Input
-                        value={selectedNode.data.config.excelFilename || ""}
+                        value={editingNode.data.config.excelFilename || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { excelFilename: e.target.value })
+                          updateNodeConfig(editingNode.id, { excelFilename: e.target.value })
                         }
                         placeholder="extracted_summary.xlsx"
                       />
@@ -1082,9 +1087,9 @@ export default function MultiAgentFlowPage() {
                         Primary Sheet Name
                       </label>
                       <Input
-                        value={selectedNode.data.config.excelSheetName || ""}
+                        value={editingNode.data.config.excelSheetName || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { excelSheetName: e.target.value })
+                          updateNodeConfig(editingNode.id, { excelSheetName: e.target.value })
                         }
                         placeholder="Extracted Items"
                       />
@@ -1092,9 +1097,9 @@ export default function MultiAgentFlowPage() {
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={selectedNode.data.config.includeSummarySheet ?? true}
+                        checked={editingNode.data.config.includeSummarySheet ?? true}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, {
+                          updateNodeConfig(editingNode.id, {
                             includeSummarySheet: e.target.checked,
                           })
                         }
@@ -1104,7 +1109,7 @@ export default function MultiAgentFlowPage() {
                   </div>
                 ) : null}
 
-                {selectedNode.data.kind === "llm" ? (
+                {editingNode.data.kind === "llm" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">Custom LLM Prompt Node</p>
                     <div>
@@ -1112,9 +1117,9 @@ export default function MultiAgentFlowPage() {
                         Chat Model
                       </label>
                       <select
-                        value={selectedNode.data.config.modelId || fallbackModelId}
+                        value={editingNode.data.config.modelId || fallbackModelId}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { modelId: e.target.value })
+                          updateNodeConfig(editingNode.id, { modelId: e.target.value })
                         }
                         className="mt-1 h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 text-xs"
                       >
@@ -1130,9 +1135,9 @@ export default function MultiAgentFlowPage() {
                         System Prompt
                       </label>
                       <Input
-                        value={selectedNode.data.config.systemPrompt || ""}
+                        value={editingNode.data.config.systemPrompt || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { systemPrompt: e.target.value })
+                          updateNodeConfig(editingNode.id, { systemPrompt: e.target.value })
                         }
                       />
                     </div>
@@ -1142,16 +1147,16 @@ export default function MultiAgentFlowPage() {
                       </label>
                       <textarea
                         className="mt-1 h-24 w-full rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 text-xs"
-                        value={selectedNode.data.config.prompt || ""}
+                        value={editingNode.data.config.prompt || ""}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { prompt: e.target.value })
+                          updateNodeConfig(editingNode.id, { prompt: e.target.value })
                         }
                       />
                     </div>
                   </div>
                 ) : null}
 
-                {selectedNode.data.kind === "transform" ? (
+                {editingNode.data.kind === "transform" ? (
                   <div className="space-y-3">
                     <p className="font-semibold">Data Mapper Node</p>
                     <div>
@@ -1159,131 +1164,154 @@ export default function MultiAgentFlowPage() {
                         Target Output Key
                       </label>
                       <Input
-                        value={selectedNode.data.config.targetKey || "payload"}
+                        value={editingNode.data.config.targetKey || "payload"}
                         onChange={(e) =>
-                          updateNodeConfig(selectedNode.id, { targetKey: e.target.value })
+                          updateNodeConfig(editingNode.id, { targetKey: e.target.value })
                         }
                       />
                     </div>
                   </div>
                 ) : null}
 
-                {selectedNodeStep ? (
-                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5 space-y-1">
+                {editingNodeStep ? (
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3 space-y-1">
                     <div className="flex items-center justify-between font-semibold">
                       <span>Latest Node Output</span>
-                      <Badge tone={selectedNodeStep.status === "completed" ? "success" : "danger"}>
-                        {selectedNodeStep.status} · {selectedNodeStep.duration_ms}ms
+                      <Badge tone={editingNodeStep.status === "completed" ? "success" : "danger"}>
+                        {editingNodeStep.status} · {editingNodeStep.duration_ms}ms
                       </Badge>
                     </div>
-                    <pre className="max-h-28 overflow-auto whitespace-pre-wrap text-[10px]">
-                      {JSON.stringify(selectedNodeStep.output_payload_json, null, 2)}
+                    <pre className="max-h-36 overflow-auto whitespace-pre-wrap text-[10px]">
+                      {JSON.stringify(editingNodeStep.output_payload_json, null, 2)}
                     </pre>
                   </div>
                 ) : null}
               </div>
-            ) : viewMode === "node" ? (
-              <p className="text-[var(--muted-foreground)]">
-                Drag a building block from the left palette onto the canvas to begin.
-              </p>
-            ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
 
-            {viewMode === "results" ? (
-              <div className="space-y-3">
-                {!lastExecution ? (
-                  <p className="text-[var(--muted-foreground)]">
-                    Connect your nodes and click &ldquo;Run Multi-Agent Flow&rdquo; to execute the pipeline.
-                  </p>
-                ) : (
-                  <>
-                    {lastExecution.status === "queued" || lastExecution.status === "running" ? (
-                      <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-2.5 text-blue-300">
-                        Running pipeline in background ({lastExecution.steps.length} step
-                        {lastExecution.steps.length === 1 ? "" : "s"} recorded so far)...
-                      </div>
-                    ) : null}
-
-                    {lastExecution.error_message ? (
-                      <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-red-400">
-                        {lastExecution.error_message}
-                      </div>
-                    ) : null}
-
-                    {guardSteps.map((gs) => (
-                      <div
-                        key={gs.id}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5"
-                      >
-                        <div className="flex items-center justify-between font-semibold">
-                          <span>Guardrails Scan ({gs.node_key})</span>
-                          <Badge tone="info">
-                            {String(gs.output_payload_json.action_taken || "passed")} ·{" "}
-                            {String(gs.output_payload_json.redactions || 0)} redactions
-                          </Badge>
-                        </div>
-                      </div>
-                    ))}
-
-                    {excelSteps.map((es) => {
-                      const out = (es.output_payload_json?.output || null) as {
-                        file_id?: string;
-                        filename?: string;
-                        rows_written?: number;
-                        columns?: string[];
-                      } | null;
-                      if (!out?.file_id) return null;
-                      return (
-                        <div
-                          key={es.id}
-                          className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between"
-                        >
-                          <div>
-                            <p className="font-semibold text-emerald-300">{out.filename}</p>
-                            <p className="text-[11px] text-[var(--muted-foreground)]">
-                              {out.rows_written} rows · columns: {(out.columns || []).join(", ")}
-                            </p>
-                          </div>
-                          <Button
-                            size="sm"
-                            onClick={async () => {
-                              try {
-                                await filesApi.downloadBlob(
-                                  out.file_id!,
-                                  out.filename || "export.xlsx"
-                                );
-                              } catch (err) {
-                                pushToast({
-                                  title: "Download failed",
-                                  description: String(err),
-                                  variant: "error",
-                                });
-                              }
-                            }}
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            Download .xlsx
-                          </Button>
-                        </div>
-                      );
-                    })}
-
-                    {agentOrLlmSteps.map((st) => (
-                      <div key={st.id}>
-                        <p className="mb-1 font-semibold">
-                          {st.node_key} Output ({st.total_tokens} tok)
-                        </p>
-                        <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2 text-[11px]">
-                          {String(st.output_payload_json.answer || "")}
-                        </pre>
-                      </div>
-                    ))}
-                  </>
-                )}
+      {/* Execution Results Modal (appears when running or clicking View Results) */}
+      {resultsOpen && lastExecution ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => setResultsOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-semibold">Flow Execution Results</span>
+                <Badge
+                  tone={
+                    lastExecution.status === "completed"
+                      ? "success"
+                      : lastExecution.status === "queued" || lastExecution.status === "running"
+                        ? "info"
+                        : "danger"
+                  }
+                >
+                  {lastExecution.status}
+                </Badge>
               </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      </div>
+              <button
+                type="button"
+                onClick={() => setResultsOpen(false)}
+                aria-label="Close results"
+                className="rounded-lg p-1 text-[var(--muted-foreground)] hover:bg-[var(--surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-5 max-h-[70vh] overflow-y-auto text-xs">
+              {lastExecution.status === "queued" || lastExecution.status === "running" ? (
+                <div className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-2.5 text-blue-300">
+                  Running pipeline in background ({lastExecution.steps.length} step
+                  {lastExecution.steps.length === 1 ? "" : "s"} recorded so far)...
+                </div>
+              ) : null}
+
+              {lastExecution.error_message ? (
+                <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-red-400">
+                  {lastExecution.error_message}
+                </div>
+              ) : null}
+
+              {guardSteps.map((gs) => (
+                <div
+                  key={gs.id}
+                  className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2.5"
+                >
+                  <div className="flex items-center justify-between font-semibold">
+                    <span>Guardrails Scan ({gs.node_key})</span>
+                    <Badge tone="info">
+                      {String(gs.output_payload_json.action_taken || "passed")} ·{" "}
+                      {String(gs.output_payload_json.redactions || 0)} redactions
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+
+              {excelSteps.map((es) => {
+                const out = (es.output_payload_json?.output || null) as {
+                  file_id?: string;
+                  filename?: string;
+                  rows_written?: number;
+                  columns?: string[];
+                } | null;
+                if (!out?.file_id) return null;
+                return (
+                  <div
+                    key={es.id}
+                    className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between"
+                  >
+                    <div>
+                      <p className="font-semibold text-emerald-300">{out.filename}</p>
+                      <p className="text-[11px] text-[var(--muted-foreground)]">
+                        {out.rows_written} rows · columns: {(out.columns || []).join(", ")}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await filesApi.downloadBlob(
+                            out.file_id!,
+                            out.filename || "export.xlsx"
+                          );
+                        } catch (err) {
+                          pushToast({
+                            title: "Download failed",
+                            description: String(err),
+                            variant: "error",
+                          });
+                        }
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download .xlsx
+                    </Button>
+                  </div>
+                );
+              })}
+
+              {agentOrLlmSteps.map((st) => (
+                <div key={st.id}>
+                  <p className="mb-1 font-semibold">
+                    {st.node_key} Output ({st.total_tokens} tok)
+                  </p>
+                  <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--bg)] p-2 text-[11px]">
+                    {String(st.output_payload_json.answer || "")}
+                  </pre>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
