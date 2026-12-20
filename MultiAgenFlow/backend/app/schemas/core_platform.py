@@ -206,6 +206,44 @@ class DocumentResponse(BaseModel):
     updated_at: datetime
 
 
+class DocumentStatusResponse(BaseModel):
+    document_id: str
+    file_id: str | None = None
+    filename: str
+    status: str
+    processing_status: str
+    current_stage: str
+    attempt_count: int = 0
+    extraction_engine: str | None = None
+    model_version: str | None = None
+    total_pages: int = 0
+    total_elements: int = 0
+    table_count: int = 0
+    chunk_count: int = 0
+    error_message: str | None = None
+    stage_history_json: list[dict[str, Any]] = Field(default_factory=list)
+    metrics_json: dict[str, Any] = Field(default_factory=dict)
+    updated_at: datetime
+
+
+class DocumentExtractionResponse(BaseModel):
+    document_id: str
+    title: str
+    doc_type: str
+    extraction_engine: str | None = None
+    model_version: str | None = None
+    total_pages: int = 0
+    total_elements: int = 0
+    table_count: int = 0
+    processing_duration_ms: int = 0
+    artifact_key: str | None = None
+    markdown: str = ""
+    doclang_xml: str | None = None
+    elements: list[dict[str, Any]] = Field(default_factory=list)
+    tables: list[dict[str, Any]] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
 class KnowledgeBaseCreateRequest(BaseModel):
     workspace_id: str
     project_id: str
@@ -317,6 +355,13 @@ class RAGQueryResponse(BaseModel):
     rerank_latency_ms: int = 0
     generation_latency_ms: int = 0
     total_tokens: int = 0
+
+
+class RAGRetrieveResponse(BaseModel):
+    query: str
+    citations: list[RetrievedChunkCitation]
+    retrieval_latency_ms: int = 0
+    rerank_latency_ms: int = 0
 
 
 class DashboardMetricsResponse(BaseModel):

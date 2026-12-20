@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile, status
 from fastapi.responses import Response as FastAPIResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -36,7 +36,9 @@ from app.models.knowledge import (
 from app.schemas.core_platform import (
     CompleteUploadRequest,
     DocumentChunkResponse,
+    DocumentExtractionResponse,
     DocumentResponse,
+    DocumentStatusResponse,
     FileProcessingJobResponse,
     FileResponse,
     FileVersionResponse,
@@ -618,6 +620,17 @@ async def delete_file(
         except Exception:
             pass
 
+    docs = (
+        await session.execute(select(Document).where(Document.file_id == rec.id))
+    ).scalars().all()
+    for doc in docs:
+        for key in (doc.artifact_key, doc.doclang_artifact_key, doc.markdown_artifact_key):
+            if key and doc.artifact_bucket:
+                try:
+                    delete_object(bucket=doc.artifact_bucket, object_key=key)
+                except Exception:
+                    pass
+
     await session.delete(rec)
     session.add(
         AuditLog(
@@ -633,6 +646,73 @@ async def delete_file(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _to_document_response(d: Document) -> DocumentResponse:
+    return DocumentResponse(
+        id=d.id,
+        tenant_id=d.tenant_id,
+        workspace_id=d.workspace_id,
+        project_id=d.project_id,
+        file_id=d.file_id,
+        title=d.title,
+        doc_type=d.doc_type,
+        status=d.status,
+        word_count=d.word_count,
+        chunk_count=d.chunk_count,
+        extraction_engine=d.extraction_engine,
+        model_version=d.model_version,
+        total_pages=d.total_pages,
+        total_elements=d.total_elements,
+        table_count=d.table_count,
+        processing_duration_ms=d.processing_duration_ms,
+        artifact_key=d.artifact_key,
+        extracted_metadata_json=dict(d.extracted_metadata_json or {}),
+        created_at=d.created_at,
+        updated_at=d.updated_at,
+    )
+
+
+async def _get_doc_or_404(session: AsyncSession, tenant_id: str, document_id: str) -> Document:
+    doc = (
+        await session.execute(
+            select(Document).where(
+                Document.id == document_id,
+                Document.tenant_id == tenant_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if doc is None:
+        raise NotFoundError("Document", document_id)
+    return doc
+
+
+@router.post("/documents/upload", response_model=FileResponse, status_code=status.HTTP_201_CREATED)
+async def upload_document_alias(
+    workspace_id: str = Form(...),
+    project_id: str = Form(...),
+    folder_path: str = Form("/"),
+    tags_json: str = Form("[]"),
+    chunk_size: int = Form(800),
+    chunk_overlap: int = Form(120),
+    process_async: bool = Form(True),
+    file: UploadFile = File(...),
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileResponse:
+    """Document-scoped upload endpoint delegating to the unified file ingestion workflow."""
+    return await upload_file_direct(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        folder_path=folder_path,
+        tags_json=tags_json,
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        process_async=process_async,
+        file=file,
+        current_user=current_user,
+        session=session,
+    )
+
+
 @router.get("/documents", response_model=list[DocumentResponse])
 async def list_documents(
     project_id: str | None = Query(default=None),
@@ -643,47 +723,154 @@ async def list_documents(
     if project_id:
         stmt = stmt.where(Document.project_id == project_id)
     rows = (await session.execute(stmt.order_by(Document.created_at.desc()))).scalars().all()
-    return [
-        DocumentResponse(
-            id=d.id,
-            tenant_id=d.tenant_id,
-            workspace_id=d.workspace_id,
-            project_id=d.project_id,
-            file_id=d.file_id,
-            title=d.title,
-            doc_type=d.doc_type,
-            status=d.status,
-            word_count=d.word_count,
-            chunk_count=d.chunk_count,
-            extraction_engine=d.extraction_engine,
-            model_version=d.model_version,
-            total_pages=d.total_pages,
-            total_elements=d.total_elements,
-            table_count=d.table_count,
-            processing_duration_ms=d.processing_duration_ms,
-            artifact_key=d.artifact_key,
-            extracted_metadata_json=dict(d.extracted_metadata_json or {}),
-            created_at=d.created_at,
-            updated_at=d.updated_at,
-        )
-        for d in rows
-    ]
+    return [_to_document_response(d) for d in rows]
+
+
+@router.get("/documents/{document_id}", response_model=DocumentResponse)
+async def get_document(
+    document_id: str,
+    current_user: CurrentUser = Depends(require_permissions("kb:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentResponse:
+    doc = await _get_doc_or_404(session, current_user.tenant_id, document_id)
+    return _to_document_response(doc)
+
+
+@router.get("/documents/{document_id}/status", response_model=DocumentStatusResponse)
+async def get_document_status(
+    document_id: str,
+    current_user: CurrentUser = Depends(require_permissions("kb:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentStatusResponse:
+    doc = await _get_doc_or_404(session, current_user.tenant_id, document_id)
+    file_rec = None
+    latest_job = None
+    if doc.file_id:
+        file_rec = (
+            await session.execute(
+                select(FileRecord).where(
+                    FileRecord.id == doc.file_id,
+                    FileRecord.tenant_id == current_user.tenant_id,
+                )
+            )
+        ).scalar_one_or_none()
+        latest_job = (
+            await session.execute(
+                select(FileProcessingJob)
+                .where(
+                    FileProcessingJob.file_id == doc.file_id,
+                    FileProcessingJob.tenant_id == current_user.tenant_id,
+                )
+                .order_by(FileProcessingJob.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    return DocumentStatusResponse(
+        document_id=doc.id,
+        file_id=doc.file_id,
+        filename=file_rec.filename if file_rec else doc.title,
+        status=doc.status,
+        processing_status=file_rec.processing_status if file_rec else doc.status,
+        current_stage=latest_job.current_stage if latest_job else "MARK_AS_READY",
+        attempt_count=latest_job.attempt_count if latest_job else 0,
+        extraction_engine=doc.extraction_engine,
+        model_version=doc.model_version,
+        total_pages=doc.total_pages,
+        total_elements=doc.total_elements,
+        table_count=doc.table_count,
+        chunk_count=doc.chunk_count,
+        error_message=latest_job.error_message if latest_job else None,
+        stage_history_json=list(latest_job.stage_history_json or []) if latest_job else [],
+        metrics_json=dict(latest_job.metrics_json or {}) if latest_job else {},
+        updated_at=doc.updated_at,
+    )
+
+
+@router.get("/documents/{document_id}/extraction", response_model=DocumentExtractionResponse)
+async def get_document_extraction(
+    document_id: str,
+    include_doclang: bool = Query(default=False),
+    current_user: CurrentUser = Depends(require_permissions("kb:read")),
+    session: AsyncSession = Depends(get_db_session),
+) -> DocumentExtractionResponse:
+    doc = await _get_doc_or_404(session, current_user.tenant_id, document_id)
+    artifact_data: dict = {}
+    if doc.artifact_bucket and doc.artifact_key:
+        try:
+            raw_json = get_object_bytes(
+                bucket=doc.artifact_bucket, object_key=doc.artifact_key
+            )
+            artifact_data = json.loads(raw_json.decode("utf-8"))
+        except Exception:
+            artifact_data = {}
+
+    elements = list(artifact_data.get("elements") or [])
+    tables = [el for el in elements if el.get("element_type") == "table" and el.get("table")]
+    markdown = str(artifact_data.get("markdown") or "")
+    if not markdown and not elements:
+        # Graceful fallback for legacy records ingested before Docling artifacts existed
+        chunk_rows = (
+            await session.execute(
+                select(DocumentChunk)
+                .where(DocumentChunk.document_id == doc.id)
+                .order_by(DocumentChunk.chunk_index.asc())
+            )
+        ).scalars().all()
+        markdown = "\n\n".join(c.content for c in chunk_rows)
+
+    return DocumentExtractionResponse(
+        document_id=doc.id,
+        title=doc.title,
+        doc_type=doc.doc_type,
+        extraction_engine=doc.extraction_engine,
+        model_version=doc.model_version,
+        total_pages=doc.total_pages,
+        total_elements=doc.total_elements,
+        table_count=doc.table_count,
+        processing_duration_ms=doc.processing_duration_ms,
+        artifact_key=doc.artifact_key,
+        markdown=markdown,
+        doclang_xml=artifact_data.get("doclang_xml") if include_doclang else None,
+        elements=elements,
+        tables=tables,
+        metadata=dict(artifact_data.get("metadata") or doc.extracted_metadata_json or {}),
+    )
 
 
 @router.get("/documents/{document_id}/chunks", response_model=list[DocumentChunkResponse])
 async def list_document_chunks(
     document_id: str,
+    response: Response,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    element_type: str | None = Query(default=None),
+    page_number: int | None = Query(default=None, ge=1),
     current_user: CurrentUser = Depends(require_permissions("kb:read")),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[DocumentChunkResponse]:
+    await _get_doc_or_404(session, current_user.tenant_id, document_id)
+    base_where = [
+        DocumentChunk.document_id == document_id,
+        DocumentChunk.tenant_id == current_user.tenant_id,
+    ]
+    if element_type:
+        base_where.append(DocumentChunk.element_type == element_type)
+    if page_number is not None:
+        base_where.append(DocumentChunk.page_number == page_number)
+
+    total_count = (
+        await session.execute(select(func.count()).select_from(DocumentChunk).where(*base_where))
+    ).scalar_one()
+    response.headers["X-Total-Count"] = str(int(total_count or 0))
+
     rows = (
         await session.execute(
             select(DocumentChunk)
-            .where(
-                DocumentChunk.document_id == document_id,
-                DocumentChunk.tenant_id == current_user.tenant_id,
-            )
+            .where(*base_where)
             .order_by(DocumentChunk.chunk_index.asc())
+            .offset(offset)
+            .limit(limit)
         )
     ).scalars().all()
     return [
@@ -702,3 +889,49 @@ async def list_document_chunks(
         )
         for c in rows
     ]
+
+
+@router.post("/documents/{document_id}/reprocess", response_model=FileProcessingJobResponse)
+async def reprocess_document(
+    document_id: str,
+    process_async: bool = Query(default=True),
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> FileProcessingJobResponse:
+    doc = await _get_doc_or_404(session, current_user.tenant_id, document_id)
+    if not doc.file_id:
+        raise NotFoundError("File", document_id)
+    return await reprocess_file(
+        file_id=doc.file_id,
+        process_async=process_async,
+        current_user=current_user,
+        session=session,
+    )
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(
+    document_id: str,
+    current_user: CurrentUser = Depends(require_permissions("file:write")),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    doc = await _get_doc_or_404(session, current_user.tenant_id, document_id)
+    for key in (doc.artifact_key, doc.doclang_artifact_key, doc.markdown_artifact_key):
+        if key and doc.artifact_bucket:
+            try:
+                delete_object(bucket=doc.artifact_bucket, object_key=key)
+            except Exception:
+                pass
+    await session.delete(doc)
+    session.add(
+        AuditLog(
+            tenant_id=current_user.tenant_id,
+            actor_user_id=current_user.user_id,
+            action="document.delete",
+            resource_type="document",
+            resource_id=document_id,
+            details_json={"title": doc.title},
+        )
+    )
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
