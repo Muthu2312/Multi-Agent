@@ -27,3 +27,7 @@ frontend/coverage/
 # OS
 .DS_Store
 Thumbs.db
+
+# Kubernetes sensitive files
+kubernetes/secrets/*
+!kubernetes/secrets/.gitignore
