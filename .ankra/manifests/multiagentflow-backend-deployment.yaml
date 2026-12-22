@@ -1,0 +1,142 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: multiagentflow-backend
+  labels:
+    app.kubernetes.io/name: multiagentflow-backend
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: multiagentflow-backend
+  labels:
+    app.kubernetes.io/name: multiagentflow-backend
+  annotations:
+    ankra.io/generated: "true"
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 600
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: multiagentflow-backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: multiagentflow-backend
+    spec:
+      serviceAccountName: multiagentflow-backend
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      imagePullSecrets:
+        - name: ankra-registry-pull
+      containers:
+        - name: multiagentflow-backend
+          image: registry.ankra.cloud/org-79356d01-a018-4429-9ec4-ca15cf674c2c/multi-agent/multiagentflow-backend:${{ ankra.image_tag }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: multi-agent-db-app
+                  key: uri
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: multi-agent-db-app
+                  key: dbname
+            - name: PGHOST
+              valueFrom:
+                secretKeyRef:
+                  name: multi-agent-db-app
+                  key: host
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: multi-agent-db-app
+                  key: password
+            - name: PGPORT
+              valueFrom:
+                secretKeyRef:
+                  name: multi-agent-db-app
+                  key: port
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: multi-agent-db-app
+                  key: username
+            - name: ANKRA_RELEASE
+              value: "${{ ankra.image_tag }}"
+            - name: PYTHON_VERSION
+              value: "3.12.8"
+            - name: APP_ENV
+              value: "production"
+            - name: DEBUG
+              value: "false"
+            - name: LOG_FORMAT
+              value: "json"
+            - name: CORS_ORIGINS
+              value: "https://multi-agent.mutharasansword.workers.dev,https://multiagenflow.workers.dev,http://localhost:3000"
+            - name: DOCLING_MODEL_ID
+              value: "ibm-granite/granite-docling-v2-500m"
+            - name: DOCLING_ENABLE_GPU
+              value: "false"
+            - name: DOCLING_ALLOW_FALLBACK
+              value: "true"
+            - name: WORKER_CONCURRENCY
+              value: "2"
+          envFrom:
+            - secretRef:
+                name: multiagentflow-backend-env
+                optional: true
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            tcpSocket:
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+            timeoutSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            failureThreshold: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 100m
+              memory: 512Mi
+      volumes:
+        - name: tmp
+          emptyDir: {}

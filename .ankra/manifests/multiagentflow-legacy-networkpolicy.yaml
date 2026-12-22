@@ -1,0 +1,18 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: multiagentflow-legacy
+  labels:
+    app.kubernetes.io/name: multiagentflow-legacy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: multiagentflow-legacy
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+    - ports:
+        - port: 8000
+          protocol: TCP
