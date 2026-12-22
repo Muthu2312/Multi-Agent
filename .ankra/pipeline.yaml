@@ -1,0 +1,205 @@
+# Ankra pipeline.
+# Ankra runs this pipeline in your own cluster on every push, pull request and
+# schedule it declares. Stages run as hardened Jobs sharing one workspace;
+# ${{ … }} expressions are resolved per run. Edit it here - Git is the source
+# of truth, and the definition on the default branch governs authority.
+apiVersion: ankra.io/v1
+kind: Pipeline
+metadata:
+  name: "multi-agent"
+on:
+  push:
+    branches:
+      - "main"
+  pull_request:
+    branches:
+      - "main"
+    fork_policy: "read_only"
+  manual: {}
+concurrency:
+  group: "${{ ankra.repository.provider }}:${{ ankra.repository.owner }}/${{ ankra.repository.name }}-${{ ankra.ref }}"
+  cancel_in_progress: true
+workspace:
+  size: "30Gi"
+  access: "rwo"
+defaults:
+  timeout: "30m"
+  network: "egress-https"
+permissions:
+  contents: "read"
+stages:
+  - name: "checkout"
+    kind: "checkout"
+  - name: "build-multiagentflow-backend"
+    kind: "build"
+    needs:
+      - "checkout"
+    when:
+      paths:
+        - "MultiAgenFlow/backend/**"
+    timeout: "60m"
+    network: "egress-https"
+    build:
+      dockerfile: "MultiAgenFlow/backend/Dockerfile"
+      context: "MultiAgenFlow/backend"
+      provenance: true
+      sbom: true
+  - name: "scan-multiagentflow-backend"
+    kind: "scan"
+    with:
+      image_gate: "app"
+      semgrep_config: "p/default p/docker p/github-actions p/javascript"
+    needs:
+      - "build-multiagentflow-backend"
+    when:
+      paths:
+        - "MultiAgenFlow/backend/**"
+    network: "egress-https"
+    working_directory: "MultiAgenFlow/backend"
+    scan:
+      scanners:
+        - "semgrep"
+        - "checkov"
+        - "trivy"
+      fail_on:
+        checkov: "none"
+        semgrep: "error"
+        trivy: "app"
+  - name: "gate-multiagentflow-backend"
+    kind: "gate"
+    needs:
+      - "scan-multiagentflow-backend"
+    when:
+      paths:
+        - "MultiAgenFlow/backend/**"
+    gate:
+      require_stages:
+        - "scan-multiagentflow-backend"
+  - name: "publish-multiagentflow-backend"
+    kind: "publish"
+    with:
+      image: "registry.ankra.cloud/org-79356d01-a018-4429-9ec4-ca15cf674c2c/multi-agent/multiagentflow-backend"
+    needs:
+      - "gate-multiagentflow-backend"
+    when:
+      paths:
+        - "MultiAgenFlow/backend/**"
+      events:
+        - "push"
+    publish:
+      promote_from: "pull_request"
+  - name: "build-multiagentflow-frontend"
+    kind: "build"
+    needs:
+      - "checkout"
+    when:
+      paths:
+        - "MultiAgenFlow/frontend/**"
+    timeout: "60m"
+    network: "egress-https"
+    build:
+      dockerfile: "MultiAgenFlow/frontend/Dockerfile"
+      context: "MultiAgenFlow/frontend"
+      provenance: true
+      sbom: true
+  - name: "scan-multiagentflow-frontend"
+    kind: "scan"
+    with:
+      image_gate: "app"
+      semgrep_config: "p/default p/docker p/github-actions p/javascript"
+    needs:
+      - "build-multiagentflow-frontend"
+    when:
+      paths:
+        - "MultiAgenFlow/frontend/**"
+    network: "egress-https"
+    working_directory: "MultiAgenFlow/frontend"
+    scan:
+      scanners:
+        - "semgrep"
+        - "checkov"
+        - "trivy"
+      fail_on:
+        checkov: "none"
+        semgrep: "error"
+        trivy: "app"
+  - name: "gate-multiagentflow-frontend"
+    kind: "gate"
+    needs:
+      - "scan-multiagentflow-frontend"
+    when:
+      paths:
+        - "MultiAgenFlow/frontend/**"
+    gate:
+      require_stages:
+        - "scan-multiagentflow-frontend"
+  - name: "publish-multiagentflow-frontend"
+    kind: "publish"
+    with:
+      image: "registry.ankra.cloud/org-79356d01-a018-4429-9ec4-ca15cf674c2c/multi-agent/multiagentflow-frontend"
+    needs:
+      - "gate-multiagentflow-frontend"
+    when:
+      paths:
+        - "MultiAgenFlow/frontend/**"
+      events:
+        - "push"
+    publish:
+      promote_from: "pull_request"
+  - name: "build-multiagentflow-legacy"
+    kind: "build"
+    needs:
+      - "checkout"
+    when:
+      paths:
+        - "MultiAgenFlow/legacy_v1/**"
+    timeout: "60m"
+    network: "egress-https"
+    build:
+      context: "MultiAgenFlow/legacy_v1"
+      provenance: true
+      sbom: true
+  - name: "scan-multiagentflow-legacy"
+    kind: "scan"
+    with:
+      image_gate: "app"
+      semgrep_config: "p/default p/docker p/github-actions p/javascript"
+    needs:
+      - "build-multiagentflow-legacy"
+    when:
+      paths:
+        - "MultiAgenFlow/legacy_v1/**"
+    network: "egress-https"
+    working_directory: "MultiAgenFlow/legacy_v1"
+    scan:
+      scanners:
+        - "semgrep"
+        - "checkov"
+        - "trivy"
+      fail_on:
+        checkov: "none"
+        semgrep: "error"
+        trivy: "app"
+  - name: "gate-multiagentflow-legacy"
+    kind: "gate"
+    needs:
+      - "scan-multiagentflow-legacy"
+    when:
+      paths:
+        - "MultiAgenFlow/legacy_v1/**"
+    gate:
+      require_stages:
+        - "scan-multiagentflow-legacy"
+  - name: "publish-multiagentflow-legacy"
+    kind: "publish"
+    with:
+      image: "registry.ankra.cloud/org-79356d01-a018-4429-9ec4-ca15cf674c2c/multi-agent/multiagentflow-legacy"
+    needs:
+      - "gate-multiagentflow-legacy"
+    when:
+      paths:
+        - "MultiAgenFlow/legacy_v1/**"
+      events:
+        - "push"
+    publish:
+      promote_from: "pull_request"
