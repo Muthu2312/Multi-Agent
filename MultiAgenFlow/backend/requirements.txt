@@ -42,7 +42,7 @@ huggingface-hub==2.8.0
 langgraph==1.2.18
 langchain-core==1.9.5
 mcp==1.30.0
-sse-starlette==2.2.1
+sse-starlette==3.8.0
 starlette==0.46.2
 
 # Observability
