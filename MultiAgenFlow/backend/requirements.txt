@@ -53,6 +53,6 @@ opentelemetry-sdk==1.33.1
 opentelemetry-instrumentation-fastapi==0.54b1
 
 # Testing
-pytest==8.3.5
+pytest==8.4.2
 pytest-asyncio==1.5.0
 httpx==0.28.1
