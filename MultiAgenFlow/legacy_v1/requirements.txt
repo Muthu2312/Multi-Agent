@@ -18,7 +18,7 @@ starlette>=0.45.0
 # Data, Parsing & Persistence
 pydantic>=2.10.0
 pydantic-settings>=2.7.0
-python-dotenv>=1.0.1
+python-dotenv>=1.2.4
 python-multipart>=0.0.20
 pypdf>=5.1.0
 aiosqlite>=0.20.0
